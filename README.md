@@ -22,7 +22,7 @@
 1. ثبّت الاعتماديات: `pip install -r requirements.txt`.
 2. شغّل البوت: `python -m bot.main`.
 3. بعد تجهيز PostgreSQL وأخذ موافقة مستقلة على إنشاء المخطط، شغّل مرة واحدة: `alembic upgrade head`.
-4. لا تنفذ migration على قاعدة تحتوي بيانات غير مفحوصة. هذه migration تنشئ جداول CR7-DZ الجديدة فقط.
+4. شغّل `alembic upgrade head` لتطبيق المخطط وترقية حقول دورة الطلب؛ migration `0002_order_lifecycle` تضيف الحقول الناقصة بأمان إذا كانت قاعدة CR7-DZ قد أنشأت المخطط الأول سابقًا.\n5. لا تنفذ migration على قاعدة تحتوي بيانات غير مفحوصة.
 
 ## ما أصبح موجودًا
 - /start مع تسجيل مستخدم Telegram في PostgreSQL عند ضبط DATABASE_URL.
