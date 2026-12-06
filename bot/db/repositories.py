@@ -777,10 +777,10 @@ async def create_deposit_request(
                     event_key=f"deposit:{item.id}:created:admin:{admin_id}",
                     recipient_telegram_id=admin_id,
                     message_text=(
-                        "💳 طلب شحن جديد في CR7-DZ\\n"
-                        f"رقم الطلب: #{item.id}\\n"
-                        f"العميل: {telegram_id}\\n"
-                        f"المبلغ: {amount_dzd:,} DZD عبر {payment_method}\\n"
+                        "💳 طلب شحن جديد في CR7-DZ\n"
+                        f"رقم الطلب: #{item.id}\n"
+                        f"العميل: {telegram_id}\n"
+                        f"المبلغ: {amount_dzd:,} DZD عبر {payment_method}\n"
                         "راجع /deposits ثم افتح التفاصيل عبر /deposit_receipt ID."
                     ),
                     status="pending",
@@ -856,9 +856,9 @@ async def attach_deposit_receipt(
                     event_key=f"deposit:{item.id}:receipt:admin:{admin_id}",
                     recipient_telegram_id=admin_id,
                     message_text=(
-                        "📨 وصل إيصال جديد لطلب شحن CR7-DZ\\n"
-                        f"رقم الطلب: #{item.id}\\n"
-                        f"العميل: {telegram_id}\\n"
+                        "📨 وصل إيصال جديد لطلب شحن CR7-DZ\n"
+                        f"رقم الطلب: #{item.id}\n"
+                        f"العميل: {telegram_id}\n"
                         "افتح الإيصال بأمر /deposit_receipt "
                         f"{item.id} ثم راجع /deposits."
                     ),
