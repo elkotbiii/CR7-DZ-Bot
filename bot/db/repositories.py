@@ -83,3 +83,21 @@ async def get_wallet_snapshot(telegram_id: int) -> dict[str, Any] | None:
             "balance_minor": row.balance_minor,
             "held_minor": row.held_minor,
         }
+
+
+async def get_admin_dashboard_stats() -> dict[str, int]:
+    """Read aggregate counts only; this function never mutates account data."""
+    from sqlalchemy import func, select
+
+    from bot.db.models import Order
+
+    factory = get_session_factory()
+    async with factory() as session:
+        users = await session.scalar(select(func.count()).select_from(User))
+        services = await session.scalar(select(func.count()).select_from(CatalogService))
+        orders = await session.scalar(select(func.count()).select_from(Order))
+        return {
+            "users": int(users or 0),
+            "services": int(services or 0),
+            "orders": int(orders or 0),
+        }
