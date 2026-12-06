@@ -135,10 +135,18 @@ class NotificationOutbox(Base):
             "status IN ('pending', 'sending', 'sent', 'failed', 'unknown')",
             name="ck_cr7_notification_status",
         ),
+        CheckConstraint(
+            "(order_id IS NOT NULL AND deposit_id IS NULL) OR "
+            "(order_id IS NULL AND deposit_id IS NOT NULL)",
+            name="ck_cr7_notification_one_source",
+        ),
     )
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
-    order_id: Mapped[int] = mapped_column(
-        ForeignKey("cr7_orders.id", ondelete="RESTRICT"), index=True, nullable=False
+    order_id: Mapped[int | None] = mapped_column(
+        ForeignKey("cr7_orders.id", ondelete="RESTRICT"), index=True, nullable=True
+    )
+    deposit_id: Mapped[int | None] = mapped_column(
+        ForeignKey("cr7_deposit_requests.id", ondelete="RESTRICT"), index=True, nullable=True
     )
     event_key: Mapped[str] = mapped_column(String(180), nullable=False)
     recipient_telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
