@@ -162,3 +162,33 @@ async def set_user_active_status(
             )
         )
         return "updated"
+
+
+async def list_catalog_services(limit: int = 20) -> list[dict[str, Any]]:
+    """Read a bounded catalog snapshot for the administrator."""
+    from sqlalchemy import select
+
+    factory = get_session_factory()
+    async with factory() as session:
+        statement = (
+            select(
+                CatalogService.id,
+                CatalogService.name,
+                CatalogService.is_available,
+                CatalogService.api_orderable,
+                CatalogService.synced_at,
+            )
+            .order_by(CatalogService.name.asc())
+            .limit(max(1, min(limit, 50)))
+        )
+        rows = (await session.execute(statement)).all()
+        return [
+            {
+                "id": row.id,
+                "name": row.name,
+                "is_available": row.is_available,
+                "api_orderable": row.api_orderable,
+                "synced_at": row.synced_at,
+            }
+            for row in rows
+        ]
