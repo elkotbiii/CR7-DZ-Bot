@@ -164,7 +164,7 @@ async def deposit_handler(message: Message) -> None:
         "⚠️ بيانات الاستلام الرسمية لم تُضبط بعد؛ لا ترسل أموالًا حتى تظهر لك بيانات التحويل المعتمدة.\n\n"
         "لإنشاء طلب: /deposit المبلغ طريقة الدفع [رقم العملية]\n"
         "مثال: /deposit 1000 CCP\n"
-        "بعد الدفع وفق بيانات الاستلام المعتمدة، أرسل صورة الإيصال هنا.\n"
+        "بعد الدفع وفق بيانات الاستلام المعتمدة، أرسل صورة الإيصال مع كتابة رقم الطلب في التعليق مثل: #15.\n"
         "لعرض طلباتك: /my_deposits"
     )
 
@@ -228,12 +228,22 @@ async def deposit_receipt_handler(message: Message) -> None:
     if message.from_user is None or not get_settings().database_url:
         return
     photo = message.photo[-1]
+    caption_parts = (message.caption or "").strip().split(maxsplit=1)
+    if not caption_parts:
+        await message.answer("اكتب رقم طلب الشحن في تعليق الصورة، مثال: #15")
+        return
+    deposit_token = caption_parts[0].removeprefix("#")
+    if not deposit_token.isdecimal() or int(deposit_token) <= 0:
+        await message.answer("تعليق الصورة يجب أن يبدأ برقم الطلب، مثال: #15")
+        return
+    transaction_reference = caption_parts[1].strip() if len(caption_parts) > 1 else None
     try:
         result = await attach_deposit_receipt(
             telegram_id=message.from_user.id,
+            deposit_id=int(deposit_token),
             file_id=photo.file_id,
             file_unique_id=photo.file_unique_id,
-            transaction_reference=(message.caption or "").strip() or None,
+            transaction_reference=transaction_reference,
         )
     except Exception:
         import logging
@@ -243,7 +253,7 @@ async def deposit_receipt_handler(message: Message) -> None:
     if result == "submitted":
         await message.answer("📨 تم إرفاق الإيصال وإرسال طلبك إلى مراجعة الإدارة. لم يُضف أي رصيد بعد.")
     elif result == "no_receipt_request":
-        await message.answer("لا يوجد طلب شحن ينتظر إيصالًا. أنشئ طلبًا أولًا عبر /deposit.")
+        await message.answer("لم يتم العثور على طلبك بهذا الرقم ينتظر إيصالًا. تحقق من الرقم والحساب.")
     else:
         await message.answer("لم يتم العثور على حسابك النشط.")
 
