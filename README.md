@@ -21,8 +21,8 @@
 ## تشغيل محلي أو Railway
 1. ثبّت الاعتماديات: `pip install -r requirements.txt`.
 2. شغّل البوت: `python -m bot.main`.
-3. بعد تجهيز PostgreSQL وأخذ موافقة مستقلة على إنشاء المخطط، شغّل مرة واحدة: `alembic upgrade head` لتطبيق جميع migrations بالترتيب: `0002_order_lifecycle` و`0003_notification_outbox` و`0004_deposit_wallet`؛ وهي تضيف حقول دورة الطلب والإشعارات وطلبات الإيداع وإعداد سعر الصرف.
-5. لا تنفذ migration على قاعدة تحتوي بيانات غير مفحوصة.
+3. بعد تجهيز PostgreSQL وأخذ موافقة مستقلة على إنشاء المخطط، شغّل مرة واحدة: `alembic upgrade head` لتطبيق migrations بالترتيب: `0002_order_lifecycle` و`0003_notification_outbox` و`0004_deposit_wallet` و`0005_deposit_notification_outbox`؛ وهي تضيف حقول دورة الطلب والإشعارات وطلبات الإيداع وربط إشعارات الإيداع.
+4. لا تنفذ migration على قاعدة تحتوي بيانات غير مفحوصة.
 
 ## ما أصبح موجودًا
 - /start مع تسجيل مستخدم Telegram في PostgreSQL عند ضبط DATABASE_URL.
