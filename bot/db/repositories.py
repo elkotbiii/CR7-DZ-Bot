@@ -723,7 +723,7 @@ async def create_deposit_request(
     transaction_reference: str | None = None,
 ) -> dict[str, Any] | str:
     from sqlalchemy import select
-    from bot.db.models import AppSetting, DepositRequest, User, Wallet
+    from bot.db.models import AppSetting, AuditLog, DepositRequest, User, Wallet
     from bot.services.deposit_rules import method_minimum_dzd, quote_usd_minor
 
     factory = get_session_factory()
