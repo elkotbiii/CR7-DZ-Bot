@@ -1001,6 +1001,82 @@ async def list_deposit_requests_admin(limit: int = 20) -> list[dict[str, Any]]:
         ]
 
 
+
+async def get_deposit_admin_detail(deposit_id: int) -> dict[str, Any] | None:
+    """Return one deposit with its independent notification and audit timelines."""
+    from sqlalchemy import select
+    from bot.db.models import AuditLog, DepositRequest, NotificationOutbox, User
+
+    factory = get_session_factory()
+    async with factory() as session:
+        row = (
+            await session.execute(
+                select(DepositRequest, User)
+                .join(User, User.id == DepositRequest.user_id)
+                .where(DepositRequest.id == deposit_id)
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        deposit, user = row
+        notifications = (
+            await session.execute(
+                select(NotificationOutbox)
+                .where(NotificationOutbox.deposit_id == deposit_id)
+                .order_by(NotificationOutbox.created_at.asc(), NotificationOutbox.id.asc())
+            )
+        ).scalars().all()
+        audit_entries = (
+            await session.execute(
+                select(AuditLog)
+                .where(AuditLog.target_type == "deposit", AuditLog.target_id == str(deposit_id))
+                .order_by(AuditLog.created_at.asc(), AuditLog.id.asc())
+                .limit(50)
+            )
+        ).scalars().all()
+
+        return {
+            "id": deposit.id,
+            "telegram_id": user.telegram_id,
+            "username": user.username,
+            "first_name": user.first_name,
+            "payment_method": deposit.payment_method,
+            "amount_dzd": deposit.amount_dzd,
+            "exchange_rate": deposit.exchange_rate,
+            "quoted_credit_minor": deposit.quoted_credit_minor,
+            "approved_credit_minor": deposit.approved_credit_minor,
+            "status": deposit.status,
+            "transaction_reference": deposit.transaction_reference,
+            "has_receipt": bool(deposit.receipt_file_id),
+            "rejection_reason": deposit.rejection_reason,
+            "reviewed_by_telegram_id": deposit.reviewed_by_telegram_id,
+            "reviewed_at": deposit.reviewed_at,
+            "created_at": deposit.created_at,
+            "notifications": [
+                {
+                    "id": item.id,
+                    "recipient_telegram_id": item.recipient_telegram_id,
+                    "status": item.status,
+                    "attempts": item.attempts,
+                    "last_error": item.last_error,
+                    "telegram_message_id": item.telegram_message_id,
+                    "created_at": item.created_at,
+                    "sent_at": item.sent_at,
+                }
+                for item in notifications
+            ],
+            "audit": [
+                {
+                    "actor_telegram_id": item.actor_telegram_id,
+                    "action": item.action,
+                    "details": item.details or {},
+                    "created_at": item.created_at,
+                }
+                for item in audit_entries
+            ],
+        }
+
+
 async def approve_deposit_request(
     *,
     deposit_id: int,
