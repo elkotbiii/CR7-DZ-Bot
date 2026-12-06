@@ -30,8 +30,9 @@ def upgrade():
     if columns["order_id"]["nullable"] is False:
         op.alter_column("cr7_notification_outbox", "order_id", existing_type=sa.BigInteger(), nullable=True)
 
-    foreign_keys = {item.get("name") for item in sa.inspect(bind).get_foreign_keys("cr7_notification_outbox")}
-    if "fk_cr7_notification_outbox_deposit_id_cr7_deposit_requests" not in foreign_keys:
+    foreign_keys = sa.inspect(bind).get_foreign_keys("cr7_notification_outbox")
+    has_deposit_foreign_key = any(item.get("constrained_columns") == ["deposit_id"] for item in foreign_keys)
+    if not has_deposit_foreign_key:
         op.create_foreign_key(
             "fk_cr7_notification_outbox_deposit_id_cr7_deposit_requests",
             "cr7_notification_outbox",
