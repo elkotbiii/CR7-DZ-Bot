@@ -8,11 +8,13 @@ from bot.config import get_settings
 from bot.db.repositories import (
     get_admin_dashboard_stats,
     list_recent_users,
+    list_recent_orders_admin,
     list_catalog_services,
     set_user_active_status,
 )
 from bot.services.s7sh_client import S7SHClient, S7SHError
 from bot.handlers.menu import _fetch_catalog, is_catalog_service_visible
+from bot.handlers.order_views import admin_order_card
 
 router = Router()
 
@@ -200,4 +202,30 @@ async def admin_sync_catalog_handler(message: Message) -> None:
         f"الخدمات المستلمة: {len(services)}\n"
         f"المتاحة للعرض والطلب الآلي حسب API: {visible_count}\n"
         "لم يتم إنشاء أي طلب أو خصم أي رصيد."
+    )
+
+
+
+@router.message(Command("orders"))
+async def admin_orders_handler(message: Message) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    if not get_settings().database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+    try:
+        orders = await list_recent_orders_admin(20)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Admin order history query failed")
+        await message.answer("تعذر جلب سجل الطلبات الآن.")
+        return
+    if not orders:
+        await message.answer("📦 لا توجد طلبات مسجلة حتى الآن.")
+        return
+    await message.answer(
+        "🛡️ آخر الطلبات — عرض للقراءة فقط. حالات الدفع والتنفيذ والإشعار مستقلة.\\n\\n"
+        + "\\n\\n".join(admin_order_card(order) for order in orders),
+        parse_mode="HTML",
     )
