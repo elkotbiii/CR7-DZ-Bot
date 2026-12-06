@@ -1,3 +1,5 @@
+import html
+
 from aiogram import Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
@@ -86,7 +88,7 @@ async def users_handler(message: Message) -> None:
         return
     lines = ["👥 آخر المستخدمين المسجلين:"]
     for user in users:
-        name = user["first_name"] or user["username"] or "بدون اسم"
+        name = html.escape(str(user["first_name"] or user["username"] or "بدون اسم"))
         state = "نشط" if user["is_active"] else "محظور"
         role = " · إدارة" if user["is_admin"] else ""
         lines.append(f"• {name} — <code>{user['telegram_id']}</code> — {state}{role}")
