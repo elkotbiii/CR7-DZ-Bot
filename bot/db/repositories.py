@@ -60,3 +60,26 @@ async def sync_catalog_services(services: list[dict[str, Any]]) -> int:
             await session.execute(statement)
             saved += 1
     return saved
+
+
+async def get_wallet_snapshot(telegram_id: int) -> dict[str, Any] | None:
+    """Return a read-only local wallet snapshot for one Telegram account."""
+    from sqlalchemy import select
+
+    from bot.db.models import Wallet
+
+    factory = get_session_factory()
+    async with factory() as session:
+        statement = (
+            select(Wallet.currency, Wallet.balance_minor, Wallet.held_minor)
+            .join(User, User.id == Wallet.user_id)
+            .where(User.telegram_id == telegram_id, User.is_active.is_(True))
+        )
+        row = (await session.execute(statement)).one_or_none()
+        if row is None:
+            return None
+        return {
+            "currency": row.currency,
+            "balance_minor": row.balance_minor,
+            "held_minor": row.held_minor,
+        }
