@@ -101,3 +101,64 @@ async def get_admin_dashboard_stats() -> dict[str, int]:
             "services": int(services or 0),
             "orders": int(orders or 0),
         }
+
+
+async def list_recent_users(limit: int = 10) -> list[dict[str, Any]]:
+    """Return a small, privacy-conscious user list for authorized admin commands."""
+    from sqlalchemy import select
+
+    factory = get_session_factory()
+    async with factory() as session:
+        statement = (
+            select(User.telegram_id, User.username, User.first_name, User.is_active, User.is_admin)
+            .order_by(User.created_at.desc())
+            .limit(max(1, min(limit, 20)))
+        )
+        rows = (await session.execute(statement)).all()
+        return [
+            {
+                "telegram_id": row.telegram_id,
+                "username": row.username,
+                "first_name": row.first_name,
+                "is_active": row.is_active,
+                "is_admin": row.is_admin,
+            }
+            for row in rows
+        ]
+
+
+async def set_user_active_status(
+    *, target_telegram_id: int, actor_telegram_id: int, is_active: bool
+) -> str:
+    """Enable/disable a non-admin account and record the action atomically."""
+    from sqlalchemy import select
+
+    from bot.db.models import AuditLog
+
+    factory = get_session_factory()
+    async with factory() as session, session.begin():
+        target = (
+            await session.execute(
+                select(User).where(User.telegram_id == target_telegram_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if target is None:
+            return "not_found"
+        if target.is_admin:
+            return "admin_protected"
+        if target.telegram_id == actor_telegram_id:
+            return "self_protected"
+        if target.is_active is is_active:
+            return "unchanged"
+
+        target.is_active = is_active
+        session.add(
+            AuditLog(
+                actor_telegram_id=actor_telegram_id,
+                action="user_unblocked" if is_active else "user_blocked",
+                target_type="telegram_user",
+                target_id=str(target_telegram_id),
+                details={"is_active": is_active},
+            )
+        )
+        return "updated"
