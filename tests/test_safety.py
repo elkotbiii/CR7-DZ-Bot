@@ -5,6 +5,7 @@ import re
 from unittest.mock import patch
 
 from bot.services.s7sh_client import S7SHClient
+from bot.handlers.menu import is_catalog_service_visible
 
 
 def test_live_order_creation_is_disabled():
@@ -67,9 +68,6 @@ def test_catalog_keyboard_uses_callback_ids_only():
 
 def test_catalog_keyboard_returns_none_for_empty_catalog():
     assert service_keyboard([]) is None
-
-
-from bot.handlers.menu import is_catalog_service_visible
 
 
 def test_catalog_requires_explicit_available_and_orderable_flags():
