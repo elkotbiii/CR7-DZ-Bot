@@ -3,6 +3,7 @@ from aiogram.filters import Command
 from aiogram.types import Message
 
 from bot.config import get_settings
+from bot.services.s7sh_client import S7SHClient, S7SHError
 
 router = Router()
 
@@ -14,7 +15,24 @@ async def admin_handler(message: Message) -> None:
         await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
         return
 
+    key = settings.s7sh_api_key.get_secret_value() if settings.s7sh_api_key else ""
+    status = "غير مضبوط"
+    balance = "—"
+    if key:
+        secret = settings.s7sh_hmac_secret.get_secret_value() if settings.s7sh_hmac_secret else None
+        try:
+            profile = await S7SHClient(settings.s7sh_base_url, key, secret).get_profile()
+            status = str(profile.get("state", "متصل"))
+            balance = f"{profile.get('balance', '—')} {profile.get('currency', '')}"
+        except S7SHError as exc:
+            status = f"خطأ اتصال: {exc}"
+
     await message.answer(
-        "لوحة الإدارة الأولية CR7-DZ\n"
-        "سيتم إضافة إدارة الخدمات والطلبات والإيداعات والمحافظ في المراحل التالية."
+        "🛡️ لوحة إدارة CR7-DZ\n\n"
+        "🟢 البوت: يعمل\n"
+        f"🔌 S7SH: {status}\n"
+        f"💰 رصيد حساب الربط: {balance}\n\n"
+        "المتاح الآن: فحص الاتصال وقراءة ملف الربط.\n"
+        "المراحل التالية: إدارة الكتالوج، مزامنة الأسعار، الطلبات، الإيداعات، التذاكر والتقارير.\n\n"
+        "🔒 الشراء الحقيقي والدفع وتعديل الأرصدة مقفلة حتى اكتمال قاعدة البيانات وموافقة التفعيل."
     )
