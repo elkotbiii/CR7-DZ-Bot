@@ -30,3 +30,13 @@ def test_core_tables_exist_and_wallet_uses_minor_units():
 def test_admin_ids_are_parsed_as_numeric_ids_only():
     settings = Settings(bot_token="test-token", admin_ids="123, invalid, 456, -7, 123")
     assert settings.admin_id_set == {123, 456}
+
+
+def test_admin_commands_require_positive_decimal_telegram_id():
+    from bot.handlers.admin import _parse_target_telegram_id
+
+    assert _parse_target_telegram_id("123456") == 123456
+    assert _parse_target_telegram_id(" 123456 ") == 123456
+    assert _parse_target_telegram_id("") is None
+    assert _parse_target_telegram_id("-123") is None
+    assert _parse_target_telegram_id("123 abc") is None
