@@ -146,7 +146,11 @@ class NotificationOutbox(Base):
         ForeignKey("cr7_orders.id", ondelete="RESTRICT"), index=True, nullable=True
     )
     deposit_id: Mapped[int | None] = mapped_column(
-        ForeignKey("cr7_deposit_requests.id", ondelete="RESTRICT"), index=True, nullable=True
+        ForeignKey(
+            "cr7_deposit_requests.id",
+            ondelete="RESTRICT",
+            name="fk_cr7_notification_outbox_deposit_id_cr7_deposit_requests",
+        ), index=True, nullable=True
     )
     event_key: Mapped[str] = mapped_column(String(180), nullable=False)
     recipient_telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
