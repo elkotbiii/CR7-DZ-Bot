@@ -42,7 +42,7 @@ class Wallet(Base):
     __tablename__ = "cr7_wallets"
     id: Mapped[int] = mapped_column(Integer, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("cr7_users.id", ondelete="CASCADE"), unique=True)
-    currency: Mapped[str] = mapped_column(String(8), default="DZD", nullable=False)
+    currency: Mapped[str] = mapped_column(String(8), default="USD", server_default="USD", nullable=False)
     balance_minor: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     held_minor: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
@@ -151,6 +151,56 @@ class NotificationOutbox(Base):
     last_error: Mapped[str | None] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+class AppSetting(Base):
+    """Small database-backed settings that administrators may change with audit."""
+    __tablename__ = "cr7_app_settings"
+    key: Mapped[str] = mapped_column(String(96), primary_key=True)
+    value: Mapped[str] = mapped_column(String(255), nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
+
+class DepositRequest(Base):
+    """Customer funding request; wallet credit occurs only on admin approval."""
+    __tablename__ = "cr7_deposit_requests"
+    __table_args__ = (
+        CheckConstraint(
+            "payment_method IN ('oxapay', 'binance', 'bybit', 'ccp', 'baridimob')",
+            name="ck_cr7_deposit_method",
+        ),
+        CheckConstraint(
+            "status IN ('awaiting_receipt', 'awaiting_admin', 'approved', 'rejected')",
+            name="ck_cr7_deposit_status",
+        ),
+        CheckConstraint("amount_dzd > 0", name="ck_cr7_deposit_amount_positive"),
+        CheckConstraint("quoted_credit_minor > 0", name="ck_cr7_deposit_quote_positive"),
+        CheckConstraint(
+            "approved_credit_minor IS NULL OR approved_credit_minor > 0",
+            name="ck_cr7_deposit_approved_positive",
+        ),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("cr7_users.id", ondelete="RESTRICT"), index=True)
+    payment_method: Mapped[str] = mapped_column(String(16), nullable=False)
+    amount_dzd: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    exchange_rate: Mapped[str] = mapped_column(String(32), nullable=False)
+    quoted_credit_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    approved_credit_minor: Mapped[int | None] = mapped_column(BigInteger)
+    status: Mapped[str] = mapped_column(
+        String(24), default="awaiting_receipt", server_default="awaiting_receipt", nullable=False
+    )
+    transaction_reference: Mapped[str | None] = mapped_column(String(180))
+    receipt_file_id: Mapped[str | None] = mapped_column(String(255))
+    receipt_file_unique_id: Mapped[str | None] = mapped_column(String(255))
+    rejection_reason: Mapped[str | None] = mapped_column(Text)
+    reviewed_by_telegram_id: Mapped[int | None] = mapped_column(BigInteger)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
     )
