@@ -8,9 +8,11 @@ from bot.config import get_settings
 from bot.db.repositories import (
     get_admin_dashboard_stats,
     list_recent_users,
+    list_catalog_services,
     set_user_active_status,
 )
 from bot.services.s7sh_client import S7SHClient, S7SHError
+from bot.handlers.menu import _fetch_catalog, is_catalog_service_visible
 
 router = Router()
 
@@ -144,3 +146,59 @@ async def ban_handler(message: Message, command: CommandObject) -> None:
 @router.message(Command("unban"))
 async def unban_handler(message: Message, command: CommandObject) -> None:
     await _change_user_status(message, command, True)
+
+
+
+@router.message(Command("catalog"))
+async def admin_catalog_handler(message: Message) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    if not get_settings().database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد. لا توجد نسخة كتالوج محلية للعرض.")
+        return
+    try:
+        services = await list_catalog_services(20)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Admin catalog listing failed")
+        await message.answer("تعذر قراءة كتالوج قاعدة البيانات.")
+        return
+    if not services:
+        await message.answer("الكتالوج المحلي فارغ. استخدم /sync_catalog لمزامنة الخدمات من S7SH.")
+        return
+    lines = ["🧩 كتالوج الخدمات المحلي — آخر 20 خدمة:"]
+    for item in services:
+        name = html.escape(str(item["name"])[:80])
+        service_id = html.escape(str(item["id"]))
+        available = "متاحة" if item["is_available"] else "غير متاحة"
+        orderable = "طلب آلي مسموح" if item["api_orderable"] else "الطلب الآلي مغلق"
+        lines.append(f"• {name} (<code>{service_id}</code>) — {available}، {orderable}")
+    await message.answer("\\n".join(lines), parse_mode="HTML")
+
+
+@router.message(Command("sync_catalog"))
+async def admin_sync_catalog_handler(message: Message) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    settings = get_settings()
+    if not settings.database_url:
+        await message.answer("يلزم إعداد PostgreSQL قبل مزامنة الكتالوج.")
+        return
+    if _client() is None:
+        await message.answer("لم يتم إعداد S7SH_API_KEY بعد.")
+        return
+    await message.answer("⏳ جارٍ جلب صفحات الكتالوج من S7SH وحفظ نسخة محلية للقراءة فقط...")
+    try:
+        services = await _fetch_catalog()
+    except (S7SHError, RuntimeError) as exc:
+        await message.answer(f"فشلت مزامنة الكتالوج: {html.escape(str(exc)[:300])}")
+        return
+    visible_count = sum(1 for item in services if is_catalog_service_visible(item))
+    await message.answer(
+        "✅ اكتملت مزامنة الكتالوج.\\n"
+        f"الخدمات المستلمة: {len(services)}\\n"
+        f"المتاحة للعرض والطلب الآلي حسب API: {visible_count}\\n"
+        "لم يتم إنشاء أي طلب أو خصم أي رصيد."
+    )
