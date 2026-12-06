@@ -57,8 +57,7 @@ async def admin_handler(message: Message) -> None:
         "🟢 البوت: يعمل\n"
         f"🔌 S7SH: {status}\n"
         f"💰 رصيد حساب الربط: {balance}\n\n"
-        "المتاح الآن: فحص الاتصال وقراءة ملف الربط.\n"
-        "المراحل التالية: إدارة الكتالوج، مزامنة الأسعار، الطلبات، الإيداعات، التذاكر والتقارير.\n\n"
+        "الأوامر الإدارية: /users و /ban و /unban و /catalog و /sync_catalog.\n\n"
         "🔒 الشراء الحقيقي والدفع وتعديل الأرصدة مقفلة حتى اكتمال قاعدة البيانات وموافقة التفعيل."
     )
 
@@ -100,7 +99,7 @@ async def users_handler(message: Message) -> None:
         state = "نشط" if user["is_active"] else "محظور"
         role = " · إدارة" if user["is_admin"] else ""
         lines.append(f"• {name} — <code>{user['telegram_id']}</code> — {state}{role}")
-    await message.answer("\\n".join(lines), parse_mode="HTML")
+    await message.answer("\n".join(lines), parse_mode="HTML")
 
 
 async def _change_user_status(message: Message, command: CommandObject, is_active: bool) -> None:
@@ -174,7 +173,7 @@ async def admin_catalog_handler(message: Message) -> None:
         available = "متاحة" if item["is_available"] else "غير متاحة"
         orderable = "طلب آلي مسموح" if item["api_orderable"] else "الطلب الآلي مغلق"
         lines.append(f"• {name} (<code>{service_id}</code>) — {available}، {orderable}")
-    await message.answer("\\n".join(lines), parse_mode="HTML")
+    await message.answer("\n".join(lines), parse_mode="HTML")
 
 
 @router.message(Command("sync_catalog"))
@@ -186,7 +185,7 @@ async def admin_sync_catalog_handler(message: Message) -> None:
     if not settings.database_url:
         await message.answer("يلزم إعداد PostgreSQL قبل مزامنة الكتالوج.")
         return
-    if _client() is None:
+    if not settings.s7sh_api_key:
         await message.answer("لم يتم إعداد S7SH_API_KEY بعد.")
         return
     await message.answer("⏳ جارٍ جلب صفحات الكتالوج من S7SH وحفظ نسخة محلية للقراءة فقط...")
@@ -197,8 +196,8 @@ async def admin_sync_catalog_handler(message: Message) -> None:
         return
     visible_count = sum(1 for item in services if is_catalog_service_visible(item))
     await message.answer(
-        "✅ اكتملت مزامنة الكتالوج.\\n"
-        f"الخدمات المستلمة: {len(services)}\\n"
-        f"المتاحة للعرض والطلب الآلي حسب API: {visible_count}\\n"
+        "✅ اكتملت مزامنة الكتالوج.\n"
+        f"الخدمات المستلمة: {len(services)}\n"
+        f"المتاحة للعرض والطلب الآلي حسب API: {visible_count}\n"
         "لم يتم إنشاء أي طلب أو خصم أي رصيد."
     )
