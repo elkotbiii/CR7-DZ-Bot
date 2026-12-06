@@ -304,3 +304,103 @@ async def list_recent_orders_admin(limit: int = 20) -> list[dict[str, Any]]:
             }
             for row in rows
         ]
+
+async def update_order_fulfillment_status(
+    *,
+    order_id: int,
+    actor_telegram_id: int,
+    target_status: str,
+    rejection_reason: str | None = None,
+) -> str:
+    """Apply one locked, audited fulfillment transition; never touches payment or money."""
+    from datetime import datetime, timezone
+
+    from sqlalchemy import select
+
+    from bot.db.models import AuditLog, Order
+    from bot.services.order_lifecycle import can_transition_fulfillment
+
+    reason = rejection_reason.strip() if rejection_reason else None
+    if target_status == "rejected" and not reason:
+        return "reason_required"
+    if reason and len(reason) > 1000:
+        return "reason_too_long"
+
+    factory = get_session_factory()
+    async with factory() as session, session.begin():
+        order = (
+            await session.execute(
+                select(Order).where(Order.id == order_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if order is None:
+            return "not_found"
+        previous = order.fulfillment_status
+        if not can_transition_fulfillment(previous, target_status):
+            return "invalid_transition"
+
+        order.fulfillment_status = target_status
+        if target_status == "rejected":
+            order.rejection_reason = reason
+        elif target_status == "completed":
+            order.completed_at = datetime.now(timezone.utc)
+
+        session.add(
+            AuditLog(
+                actor_telegram_id=actor_telegram_id,
+                action=f"order_fulfillment_{target_status}",
+                target_type="order",
+                target_id=str(order.id),
+                details={
+                    "from": previous,
+                    "to": target_status,
+                    "rejection_reason": reason if target_status == "rejected" else None,
+                },
+            )
+        )
+        return "updated"
+
+
+async def set_order_estimated_completion(
+    *,
+    order_id: int,
+    actor_telegram_id: int,
+    estimated_completion_at: Any,
+) -> str:
+    """Set a future ETA on a non-terminal order and audit the change."""
+    from datetime import datetime, timezone
+
+    from sqlalchemy import select
+
+    from bot.db.models import AuditLog, Order
+
+    if not isinstance(estimated_completion_at, datetime):
+        return "invalid_datetime"
+    if estimated_completion_at.tzinfo is None or estimated_completion_at.utcoffset() is None:
+        return "timezone_required"
+    if estimated_completion_at <= datetime.now(timezone.utc):
+        return "must_be_future"
+
+    factory = get_session_factory()
+    async with factory() as session, session.begin():
+        order = (
+            await session.execute(
+                select(Order).where(Order.id == order_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if order is None:
+            return "not_found"
+        if order.fulfillment_status in {"completed", "rejected"}:
+            return "terminal_order"
+        order.estimated_completion_at = estimated_completion_at
+        session.add(
+            AuditLog(
+                actor_telegram_id=actor_telegram_id,
+                action="order_eta_updated",
+                target_type="order",
+                target_id=str(order.id),
+                details={"estimated_completion_at": estimated_completion_at.isoformat()},
+            )
+        )
+        return "updated"
+
