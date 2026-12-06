@@ -192,7 +192,7 @@ class DepositRequest(Base):
     quoted_credit_minor: Mapped[int] = mapped_column(BigInteger, nullable=False)
     approved_credit_minor: Mapped[int | None] = mapped_column(BigInteger)
     status: Mapped[str] = mapped_column(
-        String(24), default="awaiting_receipt", server_default="awaiting_receipt", nullable=False
+        String(24), index=True, default="awaiting_receipt", server_default="awaiting_receipt", nullable=False
     )
     transaction_reference: Mapped[str | None] = mapped_column(String(180))
     receipt_file_id: Mapped[str | None] = mapped_column(String(255))
