@@ -779,6 +779,7 @@ async def create_deposit_request(
 async def attach_deposit_receipt(
     *,
     telegram_id: int,
+    deposit_id: int,
     file_id: str,
     file_unique_id: str,
     transaction_reference: str | None = None,
@@ -797,11 +798,10 @@ async def attach_deposit_receipt(
             await session.execute(
                 select(DepositRequest)
                 .where(
+                    DepositRequest.id == deposit_id,
                     DepositRequest.user_id == user_id,
                     DepositRequest.status == "awaiting_receipt",
                 )
-                .order_by(DepositRequest.created_at.desc(), DepositRequest.id.desc())
-                .limit(1)
                 .with_for_update()
             )
         ).scalar_one_or_none()
