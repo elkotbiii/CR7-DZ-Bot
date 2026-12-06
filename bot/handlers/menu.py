@@ -2,9 +2,10 @@ from aiogram import F, Router
 from aiogram.types import CallbackQuery, Message
 
 from bot.config import get_settings
-from bot.db.repositories import get_wallet_snapshot, sync_catalog_services
+from bot.db.repositories import get_wallet_snapshot, list_orders_for_telegram_user, sync_catalog_services
 from bot.keyboards.catalog import service_keyboard
 from bot.services.s7sh_client import S7SHClient, S7SHError
+from bot.handlers.order_views import customer_order_card
 
 router = Router()
 
@@ -136,7 +137,26 @@ async def deposit_handler(message: Message) -> None:
 
 @router.message(F.text == "📦 طلباتي")
 async def orders_handler(message: Message) -> None:
-    await message.answer("📦 سجل الطلبات سيُفعّل بعد اختبار قاعدة البيانات. لا توجد طلبات فعلية مستوردة.")
+    settings = get_settings()
+    user = message.from_user
+    if user is None or not settings.database_url:
+        await message.answer("📦 سجل طلباتك غير متاح حاليًا؛ يلزم إعداد PostgreSQL.")
+        return
+    try:
+        orders = await list_orders_for_telegram_user(user.id, 10)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Customer order history query failed")
+        await message.answer("تعذر جلب طلباتك الآن. حاول مرة أخرى لاحقًا.")
+        return
+    if not orders:
+        await message.answer("📦 لا توجد طلبات مسجلة لحسابك حتى الآن.")
+        return
+    cards = [customer_order_card(order) for order in orders]
+    await message.answer(
+        "📦 آخر طلباتك (كل حالة معروضة بشكل مستقل):\\n\\n" + "\\n\\n".join(cards),
+        parse_mode="HTML",
+    )
 
 
 @router.message(F.text == "📞 الدعم")
