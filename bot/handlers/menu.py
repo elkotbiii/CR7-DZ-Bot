@@ -200,6 +200,7 @@ async def create_deposit_handler(message: Message, command: CommandObject) -> No
             amount_dzd=amount,
             payment_method=method,
             transaction_reference=reference,
+            admin_telegram_ids=get_settings().admin_id_set,
         )
     except Exception:
         import logging
@@ -247,6 +248,7 @@ async def deposit_receipt_handler(message: Message) -> None:
             file_id=photo.file_id,
             file_unique_id=photo.file_unique_id,
             transaction_reference=transaction_reference,
+            admin_telegram_ids=get_settings().admin_id_set,
         )
     except Exception:
         import logging
