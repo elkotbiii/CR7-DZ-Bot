@@ -55,7 +55,7 @@ def test_dzd_to_usd_conversion_uses_integer_cents_and_saved_rate():
 
 
 def test_exchange_rate_rejects_zero_negative_and_non_finite_values():
-    for value in ("0", "-1", "NaN", "Infinity", "not-a-rate"):
+    for value in ("0", "-1", "NaN", "Infinity", "not-a-rate", "0.00000000001"):
         try:
             parse_exchange_rate(value)
         except ValueError:
