@@ -43,7 +43,10 @@ def parse_exchange_rate(value: str | Decimal) -> Decimal:
         raise ValueError("سعر الصرف غير صالح") from None
     if not rate.is_finite() or rate <= 0 or rate > Decimal("1000000"):
         raise ValueError("سعر الصرف يجب أن يكون رقمًا موجبًا صالحًا")
-    return rate.quantize(Decimal("0.0001"))
+    normalized = rate.quantize(Decimal("0.0001"))
+    if normalized <= 0:
+        raise ValueError("سعر الصرف صغير جدًا بعد التقريب")
+    return normalized
 
 
 def quote_usd_minor(amount_dzd: int, rate_dzd_per_usd: Decimal) -> int:
