@@ -1,3 +1,4 @@
+from bot.config import Settings
 from bot.db.engine import normalize_database_url
 from bot.db.models import Base, CatalogService, Order, User, Wallet, WalletLedger
 
@@ -24,3 +25,8 @@ def test_core_tables_exist_and_wallet_uses_minor_units():
     assert "order_uuid" in Order.__table__.columns
     assert "telegram_id" in User.__table__.columns
     assert "payload" in CatalogService.__table__.columns
+
+
+def test_admin_ids_are_parsed_as_numeric_ids_only():
+    settings = Settings(bot_token="test-token", admin_ids="123, invalid, 456, -7, 123")
+    assert settings.admin_id_set == {123, 456}
