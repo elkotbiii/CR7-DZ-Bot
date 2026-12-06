@@ -93,4 +93,4 @@ def downgrade():
         op.drop_table("cr7_deposit_requests")
     if "cr7_app_settings" in inspector.get_table_names():
         op.drop_table("cr7_app_settings")
-    op.execute("ALTER TABLE cr7_wallets ALTER COLUMN currency SET DEFAULT 'DZD'")
+    # Keep USD as the wallet default: existing balances are already denominated in USD.
