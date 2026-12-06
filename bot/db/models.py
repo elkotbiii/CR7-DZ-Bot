@@ -125,3 +125,33 @@ class AuditLog(Base):
     target_id: Mapped[str | None] = mapped_column(String(128))
     details: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+class NotificationOutbox(Base):
+    """Durable Telegram delivery attempts; event_key prevents duplicate enqueueing."""
+    __tablename__ = "cr7_notification_outbox"
+    __table_args__ = (
+        UniqueConstraint("event_key", name="uq_cr7_notification_event_key"),
+        CheckConstraint(
+            "status IN ('pending', 'sending', 'sent', 'failed', 'unknown')",
+            name="ck_cr7_notification_status",
+        ),
+    )
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
+    order_id: Mapped[int] = mapped_column(
+        ForeignKey("cr7_orders.id", ondelete="RESTRICT"), index=True, nullable=False
+    )
+    event_key: Mapped[str] = mapped_column(String(180), nullable=False)
+    recipient_telegram_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    message_text: Mapped[str] = mapped_column(Text, nullable=False)
+    status: Mapped[str] = mapped_column(
+        String(16), default="pending", server_default="pending", nullable=False
+    )
+    attempts: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)
+    telegram_message_id: Mapped[int | None] = mapped_column(BigInteger)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    sent_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now(), onupdate=func.now()
+    )
+
