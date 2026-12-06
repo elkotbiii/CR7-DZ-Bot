@@ -3,6 +3,7 @@ import html
 from aiogram import Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
+from datetime import datetime
 
 from bot.config import get_settings
 from bot.db.repositories import (
@@ -11,6 +12,8 @@ from bot.db.repositories import (
     list_recent_orders_admin,
     list_catalog_services,
     set_user_active_status,
+    update_order_fulfillment_status,
+    set_order_estimated_completion,
 )
 from bot.services.s7sh_client import S7SHClient, S7SHError
 from bot.handlers.menu import _fetch_catalog, is_catalog_service_visible
@@ -229,3 +232,113 @@ async def admin_orders_handler(message: Message) -> None:
         + "\n\n".join(admin_order_card(order) for order in orders),
         parse_mode="HTML",
     )
+
+def _parse_order_id(raw: str) -> int | None:
+    value = raw.strip()
+    return int(value) if value.isdecimal() and int(value) > 0 else None
+
+
+async def _fulfillment_action(
+    message: Message, command: CommandObject, target_status: str
+) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    if not get_settings().database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+
+    raw = (command.args or "").strip()
+    parts = raw.split(maxsplit=1)
+    order_id = _parse_order_id(parts[0]) if parts else None
+    if order_id is None:
+        await message.answer("استخدم رقم الطلب. مثال: /order_process 12")
+        return
+    reason = parts[1].strip() if len(parts) > 1 else None
+    if target_status == "rejected" and not reason:
+        await message.answer("يجب كتابة سبب الرفض. مثال: /order_reject 12 تعذر تنفيذ الطلب")
+        return
+    try:
+        result = await update_order_fulfillment_status(
+            order_id=order_id,
+            actor_telegram_id=message.from_user.id,
+            target_status=target_status,
+            rejection_reason=reason,
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Admin fulfillment update failed")
+        await message.answer("تعذر تحديث حالة التنفيذ. لم يتم تأكيد أي تغيير.")
+        return
+
+    responses = {
+        "updated": "✅ تم تحديث حالة التنفيذ وتسجيل الإجراء في سجل التدقيق. لم يتغير الدفع أو الرصيد.",
+        "not_found": "لم يتم العثور على رقم الطلب.",
+        "invalid_transition": "لا يسمح انتقال الحالة الحالي بهذا الإجراء. راجع /orders أولًا.",
+        "reason_required": "سبب الرفض مطلوب.",
+        "reason_too_long": "سبب الرفض طويل جدًا؛ الحد الأقصى 1000 حرف.",
+    }
+    await message.answer(responses.get(result, "تعذر تنفيذ الإجراء."))
+
+
+@router.message(Command("order_process"))
+async def order_process_handler(message: Message, command: CommandObject) -> None:
+    await _fulfillment_action(message, command, "processing")
+
+
+@router.message(Command("order_complete"))
+async def order_complete_handler(message: Message, command: CommandObject) -> None:
+    await _fulfillment_action(message, command, "completed")
+
+
+@router.message(Command("order_reject"))
+async def order_reject_handler(message: Message, command: CommandObject) -> None:
+    await _fulfillment_action(message, command, "rejected")
+
+
+@router.message(Command("order_eta"))
+async def order_eta_handler(message: Message, command: CommandObject) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    if not get_settings().database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+
+    parts = (command.args or "").strip().split(maxsplit=1)
+    order_id = _parse_order_id(parts[0]) if parts else None
+    if order_id is None or len(parts) != 2:
+        await message.answer(
+            "استخدم: /order_eta رقم_الطلب YYYY-MM-DDTHH:MM:SS+01:00\n"
+            "مثال: /order_eta 12 2026-12-07T18:00:00+01:00"
+        )
+        return
+    try:
+        eta = datetime.fromisoformat(parts[1].replace("Z", "+00:00"))
+    except ValueError:
+        await message.answer("صيغة التاريخ غير صحيحة. استخدم ISO 8601 مع المنطقة الزمنية.")
+        return
+    if eta.tzinfo is None or eta.utcoffset() is None:
+        await message.answer("يجب تحديد المنطقة الزمنية، مثل +01:00 للجزائر.")
+        return
+    try:
+        result = await set_order_estimated_completion(
+            order_id=order_id,
+            actor_telegram_id=message.from_user.id,
+            estimated_completion_at=eta,
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Admin order ETA update failed")
+        await message.answer("تعذر حفظ الوقت المتوقع. لم يتم تأكيد أي تغيير.")
+        return
+
+    responses = {
+        "updated": "✅ تم حفظ الوقت المتوقع وتسجيله في سجل التدقيق.",
+        "not_found": "لم يتم العثور على رقم الطلب.",
+        "terminal_order": "لا يمكن تعديل الوقت المتوقع لطلب مكتمل أو مرفوض.",
+        "must_be_future": "يجب أن يكون الوقت المتوقع في المستقبل.",
+        "timezone_required": "يجب تحديد المنطقة الزمنية.",
+    }
+    await message.answer(responses.get(result, "تعذر تحديث الوقت المتوقع."))
+
