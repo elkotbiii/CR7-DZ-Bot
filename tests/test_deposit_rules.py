@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from bot.db.models import AppSetting, Base, DepositRequest, Wallet
+from bot.db.models import Base, DepositRequest, Wallet
 from bot.services.deposit_rules import (
     format_usd_minor,
     method_minimum_dzd,
