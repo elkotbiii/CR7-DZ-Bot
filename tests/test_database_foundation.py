@@ -18,9 +18,10 @@ def test_non_postgres_database_url_is_rejected():
 
 
 def test_core_tables_exist_and_wallet_uses_minor_units():
-    expected = {"cr7_users", "cr7_wallets", "cr7_wallet_ledger", "cr7_catalog_services", "cr7_orders", "cr7_audit_log", "cr7_notification_outbox"}
+    expected = {"cr7_users", "cr7_wallets", "cr7_wallet_ledger", "cr7_catalog_services", "cr7_orders", "cr7_audit_log", "cr7_notification_outbox", "cr7_app_settings", "cr7_deposit_requests"}
     assert expected.issubset(set(Base.metadata.tables))
     assert "balance_minor" in Wallet.__table__.columns
+    assert Wallet.__table__.c.currency.default.arg == "USD"
     assert "amount_minor" in WalletLedger.__table__.columns
     assert "order_uuid" in Order.__table__.columns
     assert "payment_status" in Order.__table__.columns
