@@ -3,6 +3,7 @@ import html
 from aiogram import Router
 from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
+from aiogram.exceptions import TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter
 from datetime import datetime
 
 from bot.config import get_settings
@@ -14,6 +15,11 @@ from bot.db.repositories import (
     set_user_active_status,
     update_order_fulfillment_status,
     set_order_estimated_completion,
+    list_notification_outbox,
+    claim_notification_for_send,
+    finish_notification_attempt,
+    retry_definitely_failed_notification,
+    confirm_notification_delivered,
 )
 from bot.services.s7sh_client import S7SHClient, S7SHError
 from bot.handlers.menu import _fetch_catalog, is_catalog_service_visible
@@ -63,7 +69,8 @@ async def admin_handler(message: Message) -> None:
         f"🔌 S7SH: {status}\n"
         f"💰 رصيد حساب الربط: {balance}\n\n"
         "الأوامر الإدارية: /users و /ban و /unban و /catalog و /sync_catalog و /orders.\n"
-        "إدارة التنفيذ: /order_process و /order_complete و /order_reject و /order_eta.\n\n"
+        "إدارة التنفيذ: /order_process و /order_complete و /order_reject و /order_eta.\n"
+        "الإشعارات: /notifications و /notification_send و /notification_retry و /notification_confirm.\n\n"
         "🔒 الشراء الحقيقي والدفع وتعديل الأرصدة مقفلة حتى اكتمال قاعدة البيانات وموافقة التفعيل."
     )
 
@@ -342,4 +349,203 @@ async def order_eta_handler(message: Message, command: CommandObject) -> None:
         "timezone_required": "يجب تحديد المنطقة الزمنية.",
     }
     await message.answer(responses.get(result, "تعذر تحديث الوقت المتوقع."))
+
+@router.message(Command("notifications"))
+async def notifications_handler(message: Message) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    if not get_settings().database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+    try:
+        items = await list_notification_outbox(20)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Admin notification outbox listing failed")
+        await message.answer("تعذر قراءة قائمة الإشعارات.")
+        return
+    if not items:
+        await message.answer("📭 لا توجد إشعارات مسجلة.")
+        return
+
+    labels = {
+        "pending": "بانتظار الإرسال",
+        "sending": "بدأ الإرسال — لا تعاود الإرسال",
+        "sent": "تم الإرسال",
+        "failed": "فشل مؤكد — يمكن إعادة المحاولة",
+        "unknown": "نتيجة غير مؤكدة — تحقق قبل أي إجراء",
+    }
+    lines = ["📨 سجل الإشعارات (آخر 20):"]
+    for item in items:
+        lines.append(
+            f"#{item['id']} · الطلب #{item['order_id']} · "
+            f"<code>{item['recipient_telegram_id']}</code> · "
+            f"{labels.get(item['status'], item['status'])} · "
+            f"المحاولات: {item['attempts']}"
+        )
+        if item["last_error"]:
+            lines.append(f"الخطأ: {html.escape(str(item['last_error'])[:180])}")
+    lines.append(
+        "الأوامر: /notification_send ID للإرسال، /notification_retry ID لإعادة محاولة "
+        "الفشل المؤكد، /notification_confirm ID لتأكيد وصول نتيجة غير مؤكدة بعد التحقق اليدوي."
+    )
+    await message.answer("\n".join(lines), parse_mode="HTML")
+
+
+@router.message(Command("notification_send"))
+async def notification_send_handler(message: Message, command: CommandObject) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    if not get_settings().database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+    notification_id = _parse_order_id(command.args or "")
+    if notification_id is None:
+        await message.answer("استخدم: /notification_send رقم_الإشعار")
+        return
+    try:
+        item = await claim_notification_for_send(
+            notification_id=notification_id,
+            actor_telegram_id=message.from_user.id,
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Notification claim failed")
+        await message.answer("تعذر حجز الإشعار للإرسال.")
+        return
+    if isinstance(item, str):
+        await message.answer(
+            "الإشعار غير متاح للإرسال: " + item.replace("not_pending:", "الحالة الحالية: ")
+        )
+        return
+
+    try:
+        sent_message = await message.bot.send_message(
+            chat_id=item["recipient_telegram_id"],
+            text=item["message_text"],
+        )
+    except (TelegramBadRequest, TelegramForbiddenError, TelegramRetryAfter) as exc:
+        try:
+            await finish_notification_attempt(
+                notification_id=notification_id,
+                actor_telegram_id=message.from_user.id,
+                outcome="failed",
+                error=str(exc),
+            )
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("Failed to persist definite notification rejection")
+            await message.answer(
+                "رفض Telegram الرسالة، لكن تعذر حفظ النتيجة. افحص /notifications قبل أي إعادة محاولة."
+            )
+            return
+        await message.answer(
+            "تعذر إرسال الإشعار ورفضه Telegram بشكل صريح. يمكنك مراجعة السبب ثم استخدام "
+            f"/notification_retry {notification_id}."
+        )
+        return
+    except Exception as exc:
+        import logging
+        logging.getLogger(__name__).exception("Notification delivery outcome is ambiguous")
+        try:
+            await finish_notification_attempt(
+                notification_id=notification_id,
+                actor_telegram_id=message.from_user.id,
+                outcome="unknown",
+                error=str(exc),
+            )
+        except Exception:
+            logging.getLogger(__name__).exception("Failed to persist ambiguous notification outcome")
+        await message.answer(
+            "⚠️ نتيجة الإرسال غير مؤكدة. لا تعاود الإرسال تلقائيًا. تحقق من محادثة العميل "
+            f"ثم استخدم /notification_confirm {notification_id} إذا تأكد وصولها."
+        )
+        return
+
+    try:
+        result = await finish_notification_attempt(
+            notification_id=notification_id,
+            actor_telegram_id=message.from_user.id,
+            outcome="sent",
+            telegram_message_id=sent_message.message_id,
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Telegram accepted notification but persistence failed")
+        await message.answer(
+            "⚠️ أرسل Telegram الرسالة، لكن تعذر حفظ تأكيد الإرسال. لا تعاود إرسالها؛ "
+            "تحقق من العميل ثم راجع سجل الإشعارات."
+        )
+        return
+    if result == "updated":
+        await message.answer("✅ أرسل Telegram الإشعار وسُجلت نتيجة الإرسال.")
+    else:
+        await message.answer("أُرسلت الرسالة لكن تعذر تحديث سجلها؛ لا تعاود إرسالها.")
+
+
+@router.message(Command("notification_retry"))
+async def notification_retry_handler(message: Message, command: CommandObject) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    if not get_settings().database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+    notification_id = _parse_order_id(command.args or "")
+    if notification_id is None:
+        await message.answer("استخدم: /notification_retry رقم_الإشعار")
+        return
+    try:
+        result = await retry_definitely_failed_notification(
+            notification_id=notification_id,
+            actor_telegram_id=message.from_user.id,
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Notification retry queueing failed")
+        await message.answer("تعذر إعادة إدراج الإشعار.")
+        return
+    if result == "updated":
+        await message.answer(
+            "تمت إعادة إدراج الإشعار بعد رفض Telegram السابق بشكل صريح. "
+            f"نفّذ /notification_send {notification_id} لإعادة المحاولة."
+        )
+    elif result.startswith("not_retryable:"):
+        await message.answer(
+            "لا يمكن إعادة محاولة هذه الحالة. لا تعاود إرسال الحالات غير المؤكدة أو قيد الإرسال."
+        )
+    else:
+        await message.answer("لم يتم العثور على الإشعار." if result == "not_found" else "تعذر إعادة المحاولة.")
+
+
+@router.message(Command("notification_confirm"))
+async def notification_confirm_handler(message: Message, command: CommandObject) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    if not get_settings().database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+    notification_id = _parse_order_id(command.args or "")
+    if notification_id is None:
+        await message.answer("استخدم: /notification_confirm رقم_الإشعار")
+        return
+    try:
+        result = await confirm_notification_delivered(
+            notification_id=notification_id,
+            actor_telegram_id=message.from_user.id,
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Notification delivery confirmation failed")
+        await message.answer("تعذر حفظ تأكيد وصول الإشعار.")
+        return
+    if result == "updated":
+        await message.answer("تم تسجيل تأكيد وصول الإشعار بناءً على تحققك اليدوي.")
+    elif result.startswith("not_confirmable:"):
+        await message.answer("هذه الحالة لا تقبل التأكيد اليدوي.")
+    else:
+        await message.answer("لم يتم العثور على الإشعار." if result == "not_found" else "تعذر التأكيد.")
 
