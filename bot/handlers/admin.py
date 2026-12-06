@@ -21,7 +21,7 @@ from bot.db.repositories import (
     retry_definitely_failed_notification,
     confirm_notification_delivered,
     list_deposit_requests_admin,
-    get_deposit_request_admin,
+    get_deposit_request_admin,\n    get_deposit_admin_detail,
     approve_deposit_request,
     reject_deposit_request,
     set_deposit_exchange_rate,
@@ -77,7 +77,7 @@ async def admin_handler(message: Message) -> None:
         "الأوامر الإدارية: /users و /ban و /unban و /catalog و /sync_catalog و /orders.\n"
         "إدارة التنفيذ: /order_process و /order_complete و /order_reject و /order_eta.\n"
         "الإشعارات: /notifications و /notification_send و /notification_retry و /notification_confirm.\n"
-        "الإيداعات: /deposits و /deposit_receipt و /deposit_approve و /deposit_reject و /deposit_rate.\n\n"
+        "الإيداعات: /deposits و /deposit_detail و /deposit_receipt و /deposit_approve و /deposit_reject و /deposit_rate.\n\n"
         "🔒 الشراء والخصم والاسترداد والدفع الآلي مقفلة. اعتماد الإيداع اليدوي متاح بعد تحقق الإدارة فقط."
     )
 
@@ -605,10 +605,99 @@ async def deposits_handler(message: Message) -> None:
         if item["receipt_file_id"]:
             lines.append(f"الإيصال: /deposit_receipt {item['id']}")
     lines.append(
-        "اعتماد: /deposit_approve ID [USD] · رفض: /deposit_reject ID السبب · "
+        "تفاصيل: /deposit_detail ID · اعتماد: /deposit_approve ID [USD] · رفض: /deposit_reject ID السبب · "
         "السعر: /deposit_rate DZD_PER_USD"
     )
     await message.answer("\n\n".join(lines), parse_mode="HTML")
+
+
+
+@router.message(Command("deposit_detail"))
+async def deposit_detail_handler(message: Message, command: CommandObject) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    deposit_id = _parse_order_id(command.args or "")
+    if deposit_id is None:
+        await message.answer("استخدم: /deposit_detail رقم_الطلب")
+        return
+    if not get_settings().database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+    try:
+        item = await get_deposit_admin_detail(deposit_id)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Deposit detail lookup failed")
+        await message.answer("تعذر قراءة تفاصيل طلب الشحن.")
+        return
+    if item is None:
+        await message.answer("لم يتم العثور على طلب الشحن.")
+        return
+
+    method = PAYMENT_METHODS.get(item["payment_method"], item["payment_method"])
+    labels = {
+        "awaiting_receipt": "بانتظار الإيصال",
+        "awaiting_admin": "بانتظار مراجعة الإدارة",
+        "approved": "معتمد",
+        "rejected": "مرفوض",
+    }
+    lines = [
+        f"🔎 تفاصيل طلب الشحن #{item['id']}",
+        f"العميل: {html.escape(str(item['first_name'] or item['username'] or 'عميل'))} · <code>{item['telegram_id']}</code>",
+        f"الطريقة: {html.escape(method)}",
+        f"المبلغ: {item['amount_dzd']:,} DZD",
+        f"سعر الصرف المحفوظ: {html.escape(str(item['exchange_rate']))} DZD/USD",
+        f"القيمة المحسوبة: {format_usd_minor(item['quoted_credit_minor'])}",
+        f"القيمة المعتمدة: {format_usd_minor(item['approved_credit_minor']) if item['approved_credit_minor'] else '—'}",
+        f"حالة الإيداع: {labels.get(item['status'], item['status'])}",
+        f"الإيصال: {'مرفق — /deposit_receipt ' + str(item['id']) if item['has_receipt'] else 'غير مرفق'}",
+        f"مرجع العملية: {html.escape(str(item['transaction_reference'] or '—'))}",
+    ]
+    if item["rejection_reason"]:
+        lines.append(f"سبب الرفض: {html.escape(str(item['rejection_reason'])[:500])}")
+    if item["reviewed_by_telegram_id"]:
+        lines.append(f"راجع الطلب المسؤول: <code>{item['reviewed_by_telegram_id']}</code>")
+
+    lines.append("\n📨 سجل الإشعارات:")
+    if not item["notifications"]:
+        lines.append("لا توجد إشعارات مرتبطة بهذا الطلب.")
+    else:
+        status_labels = {
+            "pending": "بانتظار الإرسال",
+            "sending": "قيد الإرسال",
+            "sent": "تم الإرسال",
+            "failed": "فشل مؤكد",
+            "unknown": "النتيجة غير مؤكدة",
+        }
+        for notice in item["notifications"]:
+            lines.append(
+                f"#{notice['id']} إلى <code>{notice['recipient_telegram_id']}</code> · "
+                f"{status_labels.get(notice['status'], notice['status'])} · "
+                f"المحاولات: {notice['attempts']}"
+            )
+            if notice["last_error"]:
+                lines.append(f"السبب: {html.escape(str(notice['last_error'])[:180])}")
+            if notice["status"] == "pending":
+                lines.append(f"إرسال يدوي: /notification_send {notice['id']}")
+            elif notice["status"] == "failed":
+                lines.append(f"إعادة محاولة بعد مراجعة الرفض: /notification_retry {notice['id']}")
+            elif notice["status"] in {"sending", "unknown"}:
+                lines.append(
+                    f"لا تعاود الإرسال؛ تحقق يدويًا ثم /notification_confirm {notice['id']}"
+                )
+
+    lines.append("\n🧾 سجل التدقيق:")
+    if not item["audit"]:
+        lines.append("لا توجد أحداث تدقيق مسجلة.")
+    else:
+        for entry in item["audit"]:
+            actor = str(entry["actor_telegram_id"]) if entry["actor_telegram_id"] else "النظام/العميل"
+            lines.append(
+                f"{html.escape(str(entry['action']))} · المسؤول/المنفذ: "
+                f"<code>{html.escape(actor)}</code> · {entry['created_at']}"
+            )
+    await message.answer("\n".join(lines), parse_mode="HTML")
 
 
 @router.message(Command("deposit_receipt"))
