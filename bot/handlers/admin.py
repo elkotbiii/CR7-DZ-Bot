@@ -386,7 +386,7 @@ async def notifications_handler(message: Message) -> None:
     lines = ["📨 سجل الإشعارات (آخر 20):"]
     for item in items:
         lines.append(
-            f"#{item['id']} · الطلب #{item['order_id']} · "
+            f"#{item['id']} · " + (f"الطلب #{item['order_id']}" if item.get("order_id") is not None else f"الإيداع #{item['deposit_id']}") + " · "
             f"<code>{item['recipient_telegram_id']}</code> · "
             f"{labels.get(item['status'], item['status'])} · "
             f"المحاولات: {item['attempts']}"
