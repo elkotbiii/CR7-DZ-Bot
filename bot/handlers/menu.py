@@ -154,7 +154,7 @@ async def orders_handler(message: Message) -> None:
         return
     cards = [customer_order_card(order) for order in orders]
     await message.answer(
-        "📦 آخر طلباتك (كل حالة معروضة بشكل مستقل):\\n\\n" + "\\n\\n".join(cards),
+        "📦 آخر طلباتك (كل حالة معروضة بشكل مستقل):\n\n" + "\n\n".join(cards),
         parse_mode="HTML",
     )
 
