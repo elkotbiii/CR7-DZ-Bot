@@ -1,0 +1,26 @@
+from bot.db.engine import normalize_database_url
+from bot.db.models import Base, CatalogService, Order, User, Wallet, WalletLedger
+
+
+def test_railway_postgres_urls_are_normalized():
+    assert normalize_database_url("postgres://user:pass@host/db") == "postgresql+asyncpg://user:pass@host/db"
+    assert normalize_database_url("postgresql://user:pass@host/db") == "postgresql+asyncpg://user:pass@host/db"
+
+
+def test_non_postgres_database_url_is_rejected():
+    try:
+        normalize_database_url("mysql://user:pass@host/db")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("non-PostgreSQL URL should be rejected")
+
+
+def test_core_tables_exist_and_wallet_uses_minor_units():
+    expected = {"cr7_users", "cr7_wallets", "cr7_wallet_ledger", "cr7_catalog_services", "cr7_orders", "cr7_audit_log"}
+    assert expected.issubset(set(Base.metadata.tables))
+    assert "balance_minor" in Wallet.__table__.columns
+    assert "amount_minor" in WalletLedger.__table__.columns
+    assert "order_uuid" in Order.__table__.columns
+    assert "telegram_id" in User.__table__.columns
+    assert "payload" in CatalogService.__table__.columns
