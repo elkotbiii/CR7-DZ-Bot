@@ -752,8 +752,8 @@ async def create_deposit_request(
         setting = await session.get(AppSetting, "dzd_per_usd")
         rate_text = setting.value if setting else "250"
         quoted = quote_usd_minor(amount_dzd, Decimal(rate_text))
-        if quoted <= 0:
-            return "quote_too_small"
+        if quoted <= 0 or quoted > 9_223_372_036_854_775_807:
+            return "quote_out_of_range"
         status = "awaiting_admin" if transaction_reference else "awaiting_receipt"
         item = DepositRequest(
             user_id=user.id,
@@ -945,7 +945,7 @@ async def approve_deposit_request(
         if deposit.status != "awaiting_admin":
             return f"not_approvable:{deposit.status}"
         credit = deposit.quoted_credit_minor if approved_credit_minor is None else approved_credit_minor
-        if credit <= 0:
+        if credit <= 0 or credit > 9_223_372_036_854_775_807:
             return "invalid_credit"
 
         wallet = (
@@ -957,6 +957,8 @@ async def approve_deposit_request(
             return "wallet_not_found"
         if wallet.currency != "USD":
             return "wallet_currency_mismatch"
+        if wallet.balance_minor > 9_223_372_036_854_775_807 - credit:
+            return "wallet_balance_overflow"
 
         reference = f"deposit:{deposit.id}"
         existing = await session.scalar(
@@ -1039,4 +1041,37 @@ async def reject_deposit_request(
             )
         )
         return "rejected"
+
+async def get_deposit_request_admin(deposit_id: int) -> dict[str, Any] | None:
+    from sqlalchemy import select
+    from bot.db.models import DepositRequest, User
+
+    factory = get_session_factory()
+    async with factory() as session:
+        row = (
+            await session.execute(
+                select(
+                    DepositRequest.id,
+                    User.telegram_id,
+                    DepositRequest.amount_dzd,
+                    DepositRequest.payment_method,
+                    DepositRequest.receipt_file_id,
+                    DepositRequest.transaction_reference,
+                    DepositRequest.status,
+                )
+                .join(User, User.id == DepositRequest.user_id)
+                .where(DepositRequest.id == deposit_id)
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        return {
+            "id": row.id,
+            "telegram_id": row.telegram_id,
+            "amount_dzd": row.amount_dzd,
+            "payment_method": row.payment_method,
+            "receipt_file_id": row.receipt_file_id,
+            "transaction_reference": row.transaction_reference,
+            "status": row.status,
+        }
 
