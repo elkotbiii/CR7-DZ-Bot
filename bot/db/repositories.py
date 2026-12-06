@@ -1,4 +1,4 @@
-"""Persistence operations; no balance mutation or payment processing here."""
+"""Persistence operations for catalog, orders, deposits, and audited wallet credits."""
 from typing import Any
 from decimal import Decimal
 
@@ -920,7 +920,7 @@ async def approve_deposit_request(
             return "not_found"
         if deposit.status != "awaiting_admin":
             return f"not_approvable:{deposit.status}"
-        credit = approved_credit_minor or deposit.quoted_credit_minor
+        credit = deposit.quoted_credit_minor if approved_credit_minor is None else approved_credit_minor
         if credit <= 0:
             return "invalid_credit"
 
