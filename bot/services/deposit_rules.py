@@ -31,7 +31,7 @@ def parse_positive_dzd_amount(value: str) -> int | None:
     if not raw.isdecimal():
         return None
     amount = int(raw)
-    if amount <= 0:
+    if amount <= 0 or amount > 9_223_372_036_854_775_807:
         return None
     return amount
 
@@ -63,7 +63,7 @@ def parse_usd_minor(value: str) -> int | None:
     if not amount.is_finite() or amount <= 0:
         return None
     cents = amount * Decimal(100)
-    if cents != cents.to_integral_value():
+    if cents != cents.to_integral_value() or cents > Decimal(9_223_372_036_854_775_807):
         return None
     return int(cents)
 
