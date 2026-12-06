@@ -23,6 +23,10 @@ def test_core_tables_exist_and_wallet_uses_minor_units():
     assert "balance_minor" in Wallet.__table__.columns
     assert "amount_minor" in WalletLedger.__table__.columns
     assert "order_uuid" in Order.__table__.columns
+    assert "payment_status" in Order.__table__.columns
+    assert "fulfillment_status" in Order.__table__.columns
+    assert "notification_status" in Order.__table__.columns
+    assert "provider_status" in Order.__table__.columns
     assert "telegram_id" in User.__table__.columns
     assert "payload" in CatalogService.__table__.columns
 
