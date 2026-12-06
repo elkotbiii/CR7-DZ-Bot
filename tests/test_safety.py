@@ -67,3 +67,16 @@ def test_catalog_keyboard_uses_callback_ids_only():
 
 def test_catalog_keyboard_returns_none_for_empty_catalog():
     assert service_keyboard([]) is None
+
+
+from bot.handlers.menu import is_catalog_service_visible
+
+
+def test_catalog_requires_explicit_available_and_orderable_flags():
+    assert is_catalog_service_visible({"id": 1, "is_available": True, "api_orderable": True})
+    assert not is_catalog_service_visible({"id": 2, "is_available": True})
+    assert not is_catalog_service_visible({"id": 3, "api_orderable": True})
+    assert not is_catalog_service_visible({"id": 4, "is_available": False, "api_orderable": True})
+    assert not is_catalog_service_visible({"id": 5, "is_available": True, "api_orderable": False})
+    assert not is_catalog_service_visible(None)
+    assert not is_catalog_service_visible("malformed")
