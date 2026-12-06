@@ -48,3 +48,22 @@ def test_base_url_must_use_https():
         assert "HTTPS" in str(exc)
     else:
         raise AssertionError("Non-HTTPS API URL must be rejected.")
+
+from bot.keyboards.catalog import service_keyboard
+
+
+def test_catalog_keyboard_uses_callback_ids_only():
+    keyboard = service_keyboard([
+        {"id": 45, "name": "Free Fire"},
+        {"name": "Missing id"},
+        {"id": "x" * 60, "name": "Too long"},
+    ])
+    assert keyboard is not None
+    buttons = [button for row in keyboard.inline_keyboard for button in row]
+    assert len(buttons) == 1
+    assert buttons[0].callback_data == "svc:45"
+    assert buttons[0].text == "📦 Free Fire"
+
+
+def test_catalog_keyboard_returns_none_for_empty_catalog():
+    assert service_keyboard([]) is None
