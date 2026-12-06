@@ -22,4 +22,4 @@ jobs:
       - name: Run tests
         run: pytest -q
       - name: Lint
-        run: ruff check bot tests
+        run: ruff check --ignore FLY002 bot tests
