@@ -21,6 +21,7 @@ from bot.db.repositories import (
     retry_definitely_failed_notification,
     confirm_notification_delivered,
     list_deposit_requests_admin,
+    get_deposit_request_admin,
     approve_deposit_request,
     reject_deposit_request,
     set_deposit_exchange_rate,
@@ -614,15 +615,14 @@ async def deposit_receipt_handler(message: Message, command: CommandObject) -> N
         await message.answer("قاعدة البيانات غير مهيأة بعد.")
         return
     try:
-        items = await list_deposit_requests_admin(50)
-        item = next((entry for entry in items if entry["id"] == deposit_id), None)
+        item = await get_deposit_request_admin(deposit_id)
     except Exception:
         import logging
         logging.getLogger(__name__).exception("Deposit receipt lookup failed")
         await message.answer("تعذر جلب الإيصال.")
         return
     if item is None:
-        await message.answer("لم يتم العثور على الطلب ضمن آخر 50 طلبًا.")
+        await message.answer("لم يتم العثور على طلب الشحن.")
         return
     if not item["receipt_file_id"]:
         await message.answer("هذا الطلب لا يحتوي على صورة إيصال؛ راجع مرجع العملية إن وجد.")
@@ -649,7 +649,7 @@ async def deposit_approve_handler(message: Message, command: CommandObject) -> N
     if len(parts) == 2:
         credit = parse_usd_minor(parts[1])
         if credit is None:
-            await message.answer("مبلغ USD يجب أن يكون موجبًا وبحد أقصى منزلتين عشريتين.")
+            await message.answer("مبلغ USD يجب أن يكون موجبًا وبحد أقصى منزلتين عشريتين وضمن حدود النظام.")
             return
     if not get_settings().database_url:
         await message.answer("قاعدة البيانات غير مهيأة بعد.")
@@ -678,6 +678,7 @@ async def deposit_approve_handler(message: Message, command: CommandObject) -> N
             "not_found": "لم يتم العثور على الطلب.",
             "wallet_not_found": "محفظة العميل غير موجودة؛ لم تتم الإضافة.",
             "wallet_currency_mismatch": "عملة محفظة العميل ليست USD؛ أوقفنا الاعتماد.",
+            "wallet_balance_overflow": "الرصيد الناتج يتجاوز الحد الآمن؛ لم تتم الإضافة.",
             "already_credited": "توجد حركة مالية بهذا المرجع؛ منعنا إضافة مكررة.",
             "invalid_credit": "مبلغ الاعتماد غير صالح.",
         }
