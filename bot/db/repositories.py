@@ -35,8 +35,7 @@ async def sync_catalog_services(services: list[dict[str, Any]]) -> int:
     """Upsert public catalog snapshots only; never creates orders or changes money."""
     factory = get_session_factory()
     saved = 0
-    async with factory() as session:
-        async with session.begin():
+    async with factory() as session, session.begin():
             for item in services:
                 service_id = item.get("id")
                 if service_id is None:
