@@ -40,3 +40,18 @@ def test_notification_template_rejects_unexpected_fulfillment_status():
         pass
     else:
         raise AssertionError("payment state must not be accepted as a fulfillment event")
+
+
+def test_deposit_admin_detail_repository_is_exposed_without_receipt_file_id():
+    from bot.db import repositories
+
+    assert callable(repositories.get_deposit_admin_detail)
+    # The admin detail response intentionally exposes only a receipt-presence flag;
+    # the private Telegram file identifier is retrieved through the protected receipt command.
+    import inspect
+
+    source = inspect.getsource(repositories.get_deposit_admin_detail)
+    assert '"has_receipt": bool(deposit.receipt_file_id)' in source
+    assert '"receipt_file_id": deposit.receipt_file_id' not in source
+    assert "NotificationOutbox.deposit_id == deposit_id" in source
+    assert 'AuditLog.target_type == "deposit"' in source
