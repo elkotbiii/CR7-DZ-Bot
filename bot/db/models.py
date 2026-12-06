@@ -6,6 +6,7 @@ from typing import Any
 
 from sqlalchemy import (
     BigInteger,
+    CheckConstraint,
     Boolean,
     DateTime,
     ForeignKey,
@@ -75,7 +76,21 @@ class CatalogService(Base):
 
 class Order(Base):
     __tablename__ = "cr7_orders"
-    __table_args__ = (UniqueConstraint("merchant_order_ref", "merchant_item_ref", name="uq_cr7_order_merchant_item"),)
+    __table_args__ = (
+        UniqueConstraint("merchant_order_ref", "merchant_item_ref", name="uq_cr7_order_merchant_item"),
+        CheckConstraint(
+            "payment_status IN ('unpaid', 'pending', 'paid', 'refund_pending', 'refunded', 'refund_failed', 'disputed')",
+            name="ck_cr7_order_payment_status",
+        ),
+        CheckConstraint(
+            "fulfillment_status IN ('not_started', 'pending', 'processing', 'completed', 'rejected', 'failed', 'awaiting_provider_review')",
+            name="ck_cr7_order_fulfillment_status",
+        ),
+        CheckConstraint(
+            "notification_status IN ('pending', 'sent', 'failed')",
+            name="ck_cr7_order_notification_status",
+        ),
+    )
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("cr7_users.id", ondelete="RESTRICT"), index=True)
     order_uuid: Mapped[str] = mapped_column(String(36), unique=True, nullable=False)
