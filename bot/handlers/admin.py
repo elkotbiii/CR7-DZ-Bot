@@ -225,7 +225,7 @@ async def admin_orders_handler(message: Message) -> None:
         await message.answer("📦 لا توجد طلبات مسجلة حتى الآن.")
         return
     await message.answer(
-        "🛡️ آخر الطلبات — عرض للقراءة فقط. حالات الدفع والتنفيذ والإشعار مستقلة.\\n\\n"
-        + "\\n\\n".join(admin_order_card(order) for order in orders),
+        "🛡️ آخر الطلبات — عرض للقراءة فقط. حالات الدفع والتنفيذ والإشعار مستقلة.\n\n"
+        + "\n\n".join(admin_order_card(order) for order in orders),
         parse_mode="HTML",
     )
