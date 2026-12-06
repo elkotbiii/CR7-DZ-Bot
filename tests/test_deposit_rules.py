@@ -39,6 +39,7 @@ def test_dzd_amount_validation_and_ccp_baridimob_minimum():
     assert parse_positive_dzd_amount("0") is None
     assert parse_positive_dzd_amount("-500") is None
     assert parse_positive_dzd_amount("5.5") is None
+    assert parse_positive_dzd_amount("9223372036854775808") is None
     assert method_minimum_dzd("ccp") == 500
     assert method_minimum_dzd("baridimob") == 500
     assert method_minimum_dzd("binance") == 1
@@ -70,3 +71,4 @@ def test_admin_adjustment_amount_must_be_positive_usd_with_two_decimals():
     assert parse_usd_minor("-1") is None
     assert parse_usd_minor("1.001") is None
     assert parse_usd_minor("NaN") is None
+    assert parse_usd_minor("92233720368547758.08") is None
