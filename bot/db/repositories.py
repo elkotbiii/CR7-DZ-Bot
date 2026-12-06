@@ -1,5 +1,6 @@
 """Persistence operations; no balance mutation or payment processing here."""
 from typing import Any
+from decimal import Decimal
 
 from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import insert
@@ -674,4 +675,339 @@ async def _refresh_order_notification_status(session: Any, order: Any) -> None:
         order.notification_status = "failed"
     else:
         order.notification_status = "sent"
+
+async def get_deposit_exchange_rate() -> str:
+    from sqlalchemy import select
+    from bot.db.models import AppSetting
+
+    factory = get_session_factory()
+    async with factory() as session:
+        value = await session.scalar(
+            select(AppSetting.value).where(AppSetting.key == "dzd_per_usd")
+        )
+        return str(value or "250")
+
+
+async def set_deposit_exchange_rate(
+    *, rate: str, actor_telegram_id: int
+) -> str:
+    from sqlalchemy.dialects.postgresql import insert
+    from bot.db.models import AppSetting, AuditLog
+    from bot.services.deposit_rules import parse_exchange_rate
+
+    normalized = parse_exchange_rate(rate)
+    factory = get_session_factory()
+    async with factory() as session, session.begin():
+        current = await session.get(AppSetting, "dzd_per_usd")
+        previous = current.value if current else None
+        if current is None:
+            session.add(AppSetting(key="dzd_per_usd", value=str(normalized)))
+        else:
+            current.value = str(normalized)
+        session.add(
+            AuditLog(
+                actor_telegram_id=actor_telegram_id,
+                action="deposit_exchange_rate_updated",
+                target_type="app_setting",
+                target_id="dzd_per_usd",
+                details={"from": previous, "to": str(normalized)},
+            )
+        )
+    return str(normalized)
+
+
+async def create_deposit_request(
+    *,
+    telegram_id: int,
+    amount_dzd: int,
+    payment_method: str,
+    transaction_reference: str | None = None,
+) -> dict[str, Any] | str:
+    from sqlalchemy import select
+    from bot.db.models import DepositRequest, User, Wallet
+    from bot.services.deposit_rules import quote_usd_minor
+
+    factory = get_session_factory()
+    async with factory() as session, session.begin():
+        user = (
+            await session.execute(
+                select(User).where(User.telegram_id == telegram_id, User.is_active.is_(True))
+            )
+        ).scalar_one_or_none()
+        if user is None:
+            return "user_not_found"
+        wallet = (
+            await session.execute(
+                select(Wallet).where(Wallet.user_id == user.id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if wallet is None:
+            return "wallet_not_found"
+        if wallet.currency != "USD":
+            return "wallet_currency_mismatch"
+
+        setting = await session.get(AppSetting, "dzd_per_usd")
+        rate_text = setting.value if setting else "250"
+        quoted = quote_usd_minor(amount_dzd, Decimal(rate_text))
+        status = "awaiting_admin" if transaction_reference else "awaiting_receipt"
+        item = DepositRequest(
+            user_id=user.id,
+            payment_method=payment_method,
+            amount_dzd=amount_dzd,
+            exchange_rate=rate_text,
+            quoted_credit_minor=quoted,
+            status=status,
+            transaction_reference=transaction_reference[:180] if transaction_reference else None,
+        )
+        session.add(item)
+        await session.flush()
+        return {
+            "id": item.id,
+            "amount_dzd": item.amount_dzd,
+            "payment_method": item.payment_method,
+            "exchange_rate": item.exchange_rate,
+            "quoted_credit_minor": item.quoted_credit_minor,
+            "status": item.status,
+        }
+
+
+async def attach_deposit_receipt(
+    *,
+    telegram_id: int,
+    file_id: str,
+    file_unique_id: str,
+    transaction_reference: str | None = None,
+) -> str:
+    from sqlalchemy import select
+    from bot.db.models import DepositRequest, User
+
+    factory = get_session_factory()
+    async with factory() as session, session.begin():
+        user_id = await session.scalar(
+            select(User.id).where(User.telegram_id == telegram_id, User.is_active.is_(True))
+        )
+        if user_id is None:
+            return "user_not_found"
+        item = (
+            await session.execute(
+                select(DepositRequest)
+                .where(
+                    DepositRequest.user_id == user_id,
+                    DepositRequest.status == "awaiting_receipt",
+                )
+                .order_by(DepositRequest.created_at.desc(), DepositRequest.id.desc())
+                .limit(1)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if item is None:
+            return "no_receipt_request"
+        item.receipt_file_id = file_id
+        item.receipt_file_unique_id = file_unique_id
+        if transaction_reference:
+            item.transaction_reference = transaction_reference[:180]
+        item.status = "awaiting_admin"
+        return "submitted"
+
+
+async def list_user_deposit_requests(telegram_id: int, limit: int = 10) -> list[dict[str, Any]]:
+    from sqlalchemy import select
+    from bot.db.models import DepositRequest, User
+
+    factory = get_session_factory()
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(DepositRequest)
+                .join(User, User.id == DepositRequest.user_id)
+                .where(User.telegram_id == telegram_id)
+                .order_by(DepositRequest.created_at.desc(), DepositRequest.id.desc())
+                .limit(max(1, min(limit, 20)))
+            )
+        ).scalars().all()
+        return [
+            {
+                "id": row.id,
+                "amount_dzd": row.amount_dzd,
+                "payment_method": row.payment_method,
+                "exchange_rate": row.exchange_rate,
+                "quoted_credit_minor": row.quoted_credit_minor,
+                "approved_credit_minor": row.approved_credit_minor,
+                "status": row.status,
+                "transaction_reference": row.transaction_reference,
+                "rejection_reason": row.rejection_reason,
+                "created_at": row.created_at,
+            }
+            for row in rows
+        ]
+
+
+async def list_deposit_requests_admin(limit: int = 20) -> list[dict[str, Any]]:
+    from sqlalchemy import select
+    from bot.db.models import DepositRequest, User
+
+    factory = get_session_factory()
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(
+                    DepositRequest.id,
+                    User.telegram_id,
+                    User.username,
+                    User.first_name,
+                    DepositRequest.payment_method,
+                    DepositRequest.amount_dzd,
+                    DepositRequest.exchange_rate,
+                    DepositRequest.quoted_credit_minor,
+                    DepositRequest.approved_credit_minor,
+                    DepositRequest.status,
+                    DepositRequest.transaction_reference,
+                    DepositRequest.receipt_file_id,
+                    DepositRequest.rejection_reason,
+                    DepositRequest.created_at,
+                )
+                .join(User, User.id == DepositRequest.user_id)
+                .order_by(DepositRequest.created_at.desc(), DepositRequest.id.desc())
+                .limit(max(1, min(limit, 50)))
+            )
+        ).all()
+        return [
+            {
+                "id": row.id,
+                "telegram_id": row.telegram_id,
+                "username": row.username,
+                "first_name": row.first_name,
+                "payment_method": row.payment_method,
+                "amount_dzd": row.amount_dzd,
+                "exchange_rate": row.exchange_rate,
+                "quoted_credit_minor": row.quoted_credit_minor,
+                "approved_credit_minor": row.approved_credit_minor,
+                "status": row.status,
+                "transaction_reference": row.transaction_reference,
+                "receipt_file_id": row.receipt_file_id,
+                "rejection_reason": row.rejection_reason,
+                "created_at": row.created_at,
+            }
+            for row in rows
+        ]
+
+
+async def approve_deposit_request(
+    *,
+    deposit_id: int,
+    actor_telegram_id: int,
+    approved_credit_minor: int | None = None,
+) -> str:
+    from datetime import datetime, timezone
+    from sqlalchemy import select
+    from bot.db.models import AuditLog, DepositRequest, Wallet, WalletLedger
+
+    factory = get_session_factory()
+    async with factory() as session, session.begin():
+        deposit = (
+            await session.execute(
+                select(DepositRequest)
+                .where(DepositRequest.id == deposit_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if deposit is None:
+            return "not_found"
+        if deposit.status != "awaiting_admin":
+            return f"not_approvable:{deposit.status}"
+        credit = approved_credit_minor or deposit.quoted_credit_minor
+        if credit <= 0:
+            return "invalid_credit"
+
+        wallet = (
+            await session.execute(
+                select(Wallet).where(Wallet.user_id == deposit.user_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if wallet is None:
+            return "wallet_not_found"
+        if wallet.currency != "USD":
+            return "wallet_currency_mismatch"
+
+        reference = f"deposit:{deposit.id}"
+        existing = await session.scalar(
+            select(WalletLedger.id).where(WalletLedger.reference == reference)
+        )
+        if existing is not None:
+            return "already_credited"
+
+        wallet.balance_minor += credit
+        session.add(
+            WalletLedger(
+                wallet_id=wallet.id,
+                entry_type="deposit_credit",
+                amount_minor=credit,
+                currency="USD",
+                reference=reference,
+                note=f"Deposit #{deposit.id}; {deposit.amount_dzd} DZD at {deposit.exchange_rate} DZD/USD",
+            )
+        )
+        deposit.approved_credit_minor = credit
+        deposit.status = "approved"
+        deposit.reviewed_by_telegram_id = actor_telegram_id
+        deposit.reviewed_at = datetime.now(timezone.utc)
+        session.add(
+            AuditLog(
+                actor_telegram_id=actor_telegram_id,
+                action="deposit_approved",
+                target_type="deposit",
+                target_id=str(deposit.id),
+                details={
+                    "user_id": deposit.user_id,
+                    "amount_dzd": deposit.amount_dzd,
+                    "exchange_rate": deposit.exchange_rate,
+                    "quoted_credit_minor": deposit.quoted_credit_minor,
+                    "approved_credit_minor": credit,
+                    "wallet_id": wallet.id,
+                },
+            )
+        )
+        return "approved"
+
+
+async def reject_deposit_request(
+    *, deposit_id: int, actor_telegram_id: int, reason: str
+) -> str:
+    from datetime import datetime, timezone
+    from sqlalchemy import select
+    from bot.db.models import AuditLog, DepositRequest
+
+    clean_reason = reason.strip()
+    if not clean_reason:
+        return "reason_required"
+    if len(clean_reason) > 1000:
+        return "reason_too_long"
+
+    factory = get_session_factory()
+    async with factory() as session, session.begin():
+        deposit = (
+            await session.execute(
+                select(DepositRequest)
+                .where(DepositRequest.id == deposit_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if deposit is None:
+            return "not_found"
+        if deposit.status not in {"awaiting_receipt", "awaiting_admin"}:
+            return f"not_rejectable:{deposit.status}"
+        deposit.status = "rejected"
+        deposit.rejection_reason = clean_reason
+        deposit.reviewed_by_telegram_id = actor_telegram_id
+        deposit.reviewed_at = datetime.now(timezone.utc)
+        session.add(
+            AuditLog(
+                actor_telegram_id=actor_telegram_id,
+                action="deposit_rejected",
+                target_type="deposit",
+                target_id=str(deposit.id),
+                details={"user_id": deposit.user_id, "reason": clean_reason},
+            )
+        )
+        return "rejected"
 
