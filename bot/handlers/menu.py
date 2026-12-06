@@ -148,6 +148,9 @@ async def account_handler(message: Message) -> None:
 
 @router.message(F.text == "💳 شحن الرصيد")
 async def deposit_handler(message: Message) -> None:
+    if not get_settings().database_url:
+        await message.answer("يلزم إعداد PostgreSQL قبل إنشاء طلبات الشحن.")
+        return
     try:
         rate = await get_deposit_exchange_rate()
     except Exception:
