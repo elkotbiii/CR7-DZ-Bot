@@ -591,6 +591,15 @@ async def deposits_handler(message: Message) -> None:
             f"المستحق {format_usd_minor(item['approved_credit_minor'] or item['quoted_credit_minor'])}\n"
             f"الحالة: {labels.get(item['status'], item['status'])}"
         )
+        notification_parts = [
+            f"بانتظار: {item['notification_pending']}",
+            f"قيد الإرسال: {item['notification_sending']}",
+            f"مرسل: {item['notification_sent']}",
+            f"فشل مؤكد: {item['notification_failed']}",
+            f"غير مؤكد: {item['notification_unknown']}",
+        ]
+        notification_state = "لا توجد إشعارات" if not item["notification_total"] else " · ".join(notification_parts)
+        lines.append(f"الإشعارات: {notification_state}")
         if item["transaction_reference"]:
             lines.append(f"مرجع العملية: {html.escape(item['transaction_reference'][:120])}")
         if item["receipt_file_id"]:
