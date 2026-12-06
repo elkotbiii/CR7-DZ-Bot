@@ -543,7 +543,7 @@ async def finish_notification_attempt(
             )
         ).scalar_one_or_none()
         if order is not None:
-            order.notification_status = "sent" if outcome == "sent" else "failed"
+            await _refresh_order_notification_status(session, order)
 
         session.add(
             AuditLog(
@@ -592,7 +592,7 @@ async def retry_definitely_failed_notification(
             )
         ).scalar_one_or_none()
         if order is not None:
-            order.notification_status = "pending"
+            await _refresh_order_notification_status(session, order)
 
         session.add(
             AuditLog(
@@ -638,7 +638,7 @@ async def confirm_notification_delivered(
             )
         ).scalar_one_or_none()
         if order is not None:
-            order.notification_status = "sent"
+            await _refresh_order_notification_status(session, order)
         session.add(
             AuditLog(
                 actor_telegram_id=actor_telegram_id,
@@ -649,4 +649,29 @@ async def confirm_notification_delivered(
             )
         )
         return "updated"
+
+async def _refresh_order_notification_status(session: Any, order: Any) -> None:
+    """Derive the order summary from all durable events, not just one older attempt."""
+    from sqlalchemy import select
+
+    from bot.db.models import NotificationOutbox
+
+    pending = await session.scalar(
+        select(func.count()).select_from(NotificationOutbox).where(
+            NotificationOutbox.order_id == order.id,
+            NotificationOutbox.status.in_(("pending", "sending")),
+        )
+    )
+    unresolved = await session.scalar(
+        select(func.count()).select_from(NotificationOutbox).where(
+            NotificationOutbox.order_id == order.id,
+            NotificationOutbox.status.in_(("failed", "unknown")),
+        )
+    )
+    if pending:
+        order.notification_status = "pending"
+    elif unresolved:
+        order.notification_status = "failed"
+    else:
+        order.notification_status = "sent"
 
