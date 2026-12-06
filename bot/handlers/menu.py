@@ -88,8 +88,8 @@ async def service_detail_handler(callback: CallbackQuery) -> None:
     package_count = len(packages) if isinstance(packages, list) else None
     lines = [
         f"📦 {name}", f"معرّف الخدمة: {service_id}",
-        f"الحالة: {'متاحة' if service.get('is_available') is not False else 'غير متاحة'}",
-        f"الطلب الآلي: {'مسموح' if service.get('api_orderable') is not False else 'غير مسموح'}",
+        f"الحالة: {'متاحة' if service.get('is_available') is True else 'غير متاحة'}",
+        f"الطلب الآلي: {'مسموح' if service.get('api_orderable') is True else 'غير مسموح'}",
         f"الوصف: {description[:900]}",
     ]
     if package_count is not None:
