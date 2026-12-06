@@ -62,7 +62,8 @@ async def admin_handler(message: Message) -> None:
         "🟢 البوت: يعمل\n"
         f"🔌 S7SH: {status}\n"
         f"💰 رصيد حساب الربط: {balance}\n\n"
-        "الأوامر الإدارية: /users و /ban و /unban و /catalog و /sync_catalog.\n\n"
+        "الأوامر الإدارية: /users و /ban و /unban و /catalog و /sync_catalog و /orders.\n"
+        "إدارة التنفيذ: /order_process و /order_complete و /order_reject و /order_eta.\n\n"
         "🔒 الشراء الحقيقي والدفع وتعديل الأرصدة مقفلة حتى اكتمال قاعدة البيانات وموافقة التفعيل."
     )
 
