@@ -910,8 +910,34 @@ async def list_user_deposit_requests(telegram_id: int, limit: int = 10) -> list[
 
 
 async def list_deposit_requests_admin(limit: int = 20) -> list[dict[str, Any]]:
-    from sqlalchemy import select
-    from bot.db.models import DepositRequest, User
+    from sqlalchemy import func, select
+    from bot.db.models import DepositRequest, NotificationOutbox, User
+
+    # Aggregate delivery state independently from the deposit's review/payment state.
+    notification_summary = (
+        select(
+            NotificationOutbox.deposit_id.label("deposit_id"),
+            func.count(NotificationOutbox.id).label("notification_total"),
+            func.count(NotificationOutbox.id).filter(
+                NotificationOutbox.status == "pending"
+            ).label("notification_pending"),
+            func.count(NotificationOutbox.id).filter(
+                NotificationOutbox.status == "sending"
+            ).label("notification_sending"),
+            func.count(NotificationOutbox.id).filter(
+                NotificationOutbox.status == "sent"
+            ).label("notification_sent"),
+            func.count(NotificationOutbox.id).filter(
+                NotificationOutbox.status == "failed"
+            ).label("notification_failed"),
+            func.count(NotificationOutbox.id).filter(
+                NotificationOutbox.status == "unknown"
+            ).label("notification_unknown"),
+        )
+        .where(NotificationOutbox.deposit_id.is_not(None))
+        .group_by(NotificationOutbox.deposit_id)
+        .subquery()
+    )
 
     factory = get_session_factory()
     async with factory() as session:
@@ -932,8 +958,18 @@ async def list_deposit_requests_admin(limit: int = 20) -> list[dict[str, Any]]:
                     DepositRequest.receipt_file_id,
                     DepositRequest.rejection_reason,
                     DepositRequest.created_at,
+                    notification_summary.c.notification_total,
+                    notification_summary.c.notification_pending,
+                    notification_summary.c.notification_sending,
+                    notification_summary.c.notification_sent,
+                    notification_summary.c.notification_failed,
+                    notification_summary.c.notification_unknown,
                 )
                 .join(User, User.id == DepositRequest.user_id)
+                .outerjoin(
+                    notification_summary,
+                    notification_summary.c.deposit_id == DepositRequest.id,
+                )
                 .order_by(DepositRequest.created_at.desc(), DepositRequest.id.desc())
                 .limit(max(1, min(limit, 50)))
             )
@@ -954,6 +990,12 @@ async def list_deposit_requests_admin(limit: int = 20) -> list[dict[str, Any]]:
                 "receipt_file_id": row.receipt_file_id,
                 "rejection_reason": row.rejection_reason,
                 "created_at": row.created_at,
+                "notification_total": row.notification_total or 0,
+                "notification_pending": row.notification_pending or 0,
+                "notification_sending": row.notification_sending or 0,
+                "notification_sent": row.notification_sent or 0,
+                "notification_failed": row.notification_failed or 0,
+                "notification_unknown": row.notification_unknown or 0,
             }
             for row in rows
         ]
