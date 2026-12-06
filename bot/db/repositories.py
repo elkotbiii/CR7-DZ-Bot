@@ -766,6 +766,21 @@ async def create_deposit_request(
         )
         session.add(item)
         await session.flush()
+        session.add(
+            AuditLog(
+                actor_telegram_id=telegram_id,
+                action="deposit_requested",
+                target_type="deposit",
+                target_id=str(item.id),
+                details={
+                    "amount_dzd": amount_dzd,
+                    "payment_method": payment_method,
+                    "exchange_rate": rate_text,
+                    "quoted_credit_minor": quoted,
+                    "has_transaction_reference": bool(transaction_reference),
+                },
+            )
+        )
         return {
             "id": item.id,
             "amount_dzd": item.amount_dzd,
@@ -785,7 +800,7 @@ async def attach_deposit_receipt(
     transaction_reference: str | None = None,
 ) -> str:
     from sqlalchemy import select
-    from bot.db.models import DepositRequest, User
+    from bot.db.models import AuditLog, DepositRequest, User
 
     factory = get_session_factory()
     async with factory() as session, session.begin():
@@ -812,6 +827,15 @@ async def attach_deposit_receipt(
         if transaction_reference:
             item.transaction_reference = transaction_reference[:180]
         item.status = "awaiting_admin"
+        session.add(
+            AuditLog(
+                actor_telegram_id=telegram_id,
+                action="deposit_receipt_submitted",
+                target_type="deposit",
+                target_id=str(item.id),
+                details={"has_transaction_reference": bool(transaction_reference)},
+            )
+        )
         return "submitted"
 
 
