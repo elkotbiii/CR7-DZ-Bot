@@ -62,6 +62,12 @@ async def admin_handler(message: Message) -> None:
 
 
 
+
+def _parse_target_telegram_id(raw: str) -> int | None:
+    value = raw.strip()
+    return int(value) if value.isdecimal() and int(value) > 0 else None
+
+
 def _is_admin(message: Message) -> bool:
     settings = get_settings()
     return message.from_user is not None and message.from_user.id in settings.admin_id_set
@@ -103,11 +109,10 @@ async def _change_user_status(message: Message, command: CommandObject, is_activ
     if not settings.database_url:
         await message.answer("قاعدة البيانات غير مهيأة بعد.")
         return
-    raw_id = (command.args or "").strip()
-    if not raw_id.isdecimal():
-        await message.answer("استخدم الأمر متبوعًا بمعرّف Telegram رقمي. مثال: /ban 123456789")
+    target_id = _parse_target_telegram_id(command.args or "")
+    if target_id is None:
+        await message.answer("استخدم الأمر متبوعًا بمعرّف Telegram رقمي موجب. مثال: /ban 123456789")
         return
-    target_id = int(raw_id)
     actor_id = message.from_user.id
     try:
         result = await set_user_active_status(
