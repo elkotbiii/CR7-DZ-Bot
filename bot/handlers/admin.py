@@ -20,10 +20,15 @@ from bot.db.repositories import (
     finish_notification_attempt,
     retry_definitely_failed_notification,
     confirm_notification_delivered,
+    list_deposit_requests_admin,
+    approve_deposit_request,
+    reject_deposit_request,
+    set_deposit_exchange_rate,
 )
 from bot.services.s7sh_client import S7SHClient, S7SHError
 from bot.handlers.menu import _fetch_catalog, is_catalog_service_visible
 from bot.handlers.order_views import admin_order_card
+from bot.services.deposit_rules import PAYMENT_METHODS, format_usd_minor, parse_usd_minor
 
 router = Router()
 
@@ -70,7 +75,8 @@ async def admin_handler(message: Message) -> None:
         f"💰 رصيد حساب الربط: {balance}\n\n"
         "الأوامر الإدارية: /users و /ban و /unban و /catalog و /sync_catalog و /orders.\n"
         "إدارة التنفيذ: /order_process و /order_complete و /order_reject و /order_eta.\n"
-        "الإشعارات: /notifications و /notification_send و /notification_retry و /notification_confirm.\n\n"
+        "الإشعارات: /notifications و /notification_send و /notification_retry و /notification_confirm.\n"
+        "الإيداعات: /deposits و /deposit_receipt و /deposit_approve و /deposit_reject و /deposit_rate.\n\n"
         "🔒 الشراء الحقيقي والدفع وتعديل الأرصدة مقفلة حتى اكتمال قاعدة البيانات وموافقة التفعيل."
     )
 
@@ -548,4 +554,198 @@ async def notification_confirm_handler(message: Message, command: CommandObject)
         await message.answer("هذه الحالة لا تقبل التأكيد اليدوي.")
     else:
         await message.answer("لم يتم العثور على الإشعار." if result == "not_found" else "تعذر التأكيد.")
+
+@router.message(Command("deposits"))
+async def deposits_handler(message: Message) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    if not get_settings().database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+    try:
+        items = await list_deposit_requests_admin(30)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Admin deposit listing failed")
+        await message.answer("تعذر قراءة طلبات الشحن.")
+        return
+    if not items:
+        await message.answer("لا توجد طلبات شحن مسجلة.")
+        return
+    labels = {
+        "awaiting_receipt": "بانتظار الإيصال",
+        "awaiting_admin": "بانتظار المراجعة",
+        "approved": "مقبول",
+        "rejected": "مرفوض",
+    }
+    lines = ["💳 طلبات الشحن (آخر 30):"]
+    for item in items:
+        customer = html.escape(str(item["first_name"] or item["username"] or "عميل"))
+        method = PAYMENT_METHODS.get(item["payment_method"], item["payment_method"])
+        lines.append(
+            f"#{item['id']} · {customer} · <code>{item['telegram_id']}</code>\n"
+            f"{item['amount_dzd']:,} DZD عبر {method} · "
+            f"السعر {item['exchange_rate']} · "
+            f"المستحق {format_usd_minor(item['approved_credit_minor'] or item['quoted_credit_minor'])}\n"
+            f"الحالة: {labels.get(item['status'], item['status'])}"
+        )
+        if item["transaction_reference"]:
+            lines.append(f"مرجع العملية: {html.escape(item['transaction_reference'][:120])}")
+        if item["receipt_file_id"]:
+            lines.append(f"الإيصال: /deposit_receipt {item['id']}")
+    lines.append(
+        "اعتماد: /deposit_approve ID [USD] · رفض: /deposit_reject ID السبب · "
+        "السعر: /deposit_rate DZD_PER_USD"
+    )
+    await message.answer("\n\n".join(lines), parse_mode="HTML")
+
+
+@router.message(Command("deposit_receipt"))
+async def deposit_receipt_handler(message: Message, command: CommandObject) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    deposit_id = _parse_order_id(command.args or "")
+    if deposit_id is None:
+        await message.answer("استخدم: /deposit_receipt رقم_الطلب")
+        return
+    if not get_settings().database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+    try:
+        items = await list_deposit_requests_admin(50)
+        item = next((entry for entry in items if entry["id"] == deposit_id), None)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Deposit receipt lookup failed")
+        await message.answer("تعذر جلب الإيصال.")
+        return
+    if item is None:
+        await message.answer("لم يتم العثور على الطلب ضمن آخر 50 طلبًا.")
+        return
+    if not item["receipt_file_id"]:
+        await message.answer("هذا الطلب لا يحتوي على صورة إيصال؛ راجع مرجع العملية إن وجد.")
+        return
+    caption = (
+        f"إيصال طلب الشحن #{deposit_id}\n"
+        f"العميل: {item['telegram_id']}\n"
+        f"المبلغ المعلن: {item['amount_dzd']} DZD"
+    )
+    await message.answer_photo(item["receipt_file_id"], caption=caption)
+
+
+@router.message(Command("deposit_approve"))
+async def deposit_approve_handler(message: Message, command: CommandObject) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    parts = (command.args or "").strip().split(maxsplit=1)
+    deposit_id = _parse_order_id(parts[0]) if parts else None
+    if deposit_id is None:
+        await message.answer("استخدم: /deposit_approve ID [USD]\nمثال: /deposit_approve 15 4.00")
+        return
+    credit = None
+    if len(parts) == 2:
+        credit = parse_usd_minor(parts[1])
+        if credit is None:
+            await message.answer("مبلغ USD يجب أن يكون موجبًا وبحد أقصى منزلتين عشريتين.")
+            return
+    if not get_settings().database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+    try:
+        result = await approve_deposit_request(
+            deposit_id=deposit_id,
+            actor_telegram_id=message.from_user.id,
+            approved_credit_minor=credit,
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Deposit approval failed")
+        await message.answer("تعذر اعتماد الشحن. لم يتم تأكيد أي إضافة للرصيد.")
+        return
+    if result == "approved":
+        amount_text = format_usd_minor(credit) if credit is not None else "القيمة المحسوبة المحفوظة"
+        await message.answer(
+            f"✅ تمت الموافقة على طلب الشحن #{deposit_id} وإضافة {amount_text} إلى المحفظة بالدولار. "
+            "تم تسجيل الحركة المالية مرة واحدة في دفتر الحركات وسجل التدقيق."
+        )
+    elif result.startswith("not_approvable:"):
+        await message.answer("الطلب غير قابل للاعتماد في حالته الحالية؛ لا توجد إضافة جديدة.")
+    else:
+        responses = {
+            "not_found": "لم يتم العثور على الطلب.",
+            "wallet_not_found": "محفظة العميل غير موجودة؛ لم تتم الإضافة.",
+            "wallet_currency_mismatch": "عملة محفظة العميل ليست USD؛ أوقفنا الاعتماد.",
+            "already_credited": "توجد حركة مالية بهذا المرجع؛ منعنا إضافة مكررة.",
+            "invalid_credit": "مبلغ الاعتماد غير صالح.",
+        }
+        await message.answer(responses.get(result, "تعذر اعتماد الطلب."))
+
+
+@router.message(Command("deposit_reject"))
+async def deposit_reject_handler(message: Message, command: CommandObject) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    parts = (command.args or "").strip().split(maxsplit=1)
+    deposit_id = _parse_order_id(parts[0]) if parts else None
+    reason = parts[1].strip() if len(parts) > 1 else ""
+    if deposit_id is None or not reason:
+        await message.answer("استخدم: /deposit_reject ID السبب")
+        return
+    if not get_settings().database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+    try:
+        result = await reject_deposit_request(
+            deposit_id=deposit_id,
+            actor_telegram_id=message.from_user.id,
+            reason=reason,
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Deposit rejection failed")
+        await message.answer("تعذر رفض الطلب.")
+        return
+    if result == "rejected":
+        await message.answer(f"تم رفض طلب الشحن #{deposit_id} وتسجيل السبب في سجل التدقيق. لم يتغير الرصيد.")
+    elif result.startswith("not_rejectable:"):
+        await message.answer("الطلب غير قابل للرفض في حالته الحالية.")
+    elif result == "reason_too_long":
+        await message.answer("سبب الرفض يجب ألا يتجاوز 1000 حرف.")
+    else:
+        await message.answer("لم يتم العثور على الطلب." if result == "not_found" else "تعذر رفض الطلب.")
+
+
+@router.message(Command("deposit_rate"))
+async def deposit_rate_handler(message: Message, command: CommandObject) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    value = (command.args or "").strip()
+    if not value:
+        await message.answer("استخدم: /deposit_rate 250")
+        return
+    if not get_settings().database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+    try:
+        rate = await set_deposit_exchange_rate(
+            rate=value,
+            actor_telegram_id=message.from_user.id,
+        )
+    except ValueError as exc:
+        await message.answer(str(exc))
+        return
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Deposit exchange rate update failed")
+        await message.answer("تعذر تحديث سعر الصرف.")
+        return
+    await message.answer(
+        f"✅ تم تحديث سعر الصرف إلى 1 USD = {rate} DZD. "
+        "سيُحفظ هذا السعر داخل كل طلب شحن جديد، ولن يتغير سعر الطلبات السابقة."
+    )
 
