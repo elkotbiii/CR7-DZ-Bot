@@ -691,7 +691,6 @@ async def get_deposit_exchange_rate() -> str:
 async def set_deposit_exchange_rate(
     *, rate: str, actor_telegram_id: int
 ) -> str:
-    from sqlalchemy.dialects.postgresql import insert
     from bot.db.models import AppSetting, AuditLog
     from bot.services.deposit_rules import parse_exchange_rate
 
@@ -724,8 +723,8 @@ async def create_deposit_request(
     transaction_reference: str | None = None,
 ) -> dict[str, Any] | str:
     from sqlalchemy import select
-    from bot.db.models import DepositRequest, User, Wallet
-    from bot.services.deposit_rules import quote_usd_minor
+    from bot.db.models import AppSetting, DepositRequest, User, Wallet
+    from bot.services.deposit_rules import method_minimum_dzd, quote_usd_minor
 
     factory = get_session_factory()
     async with factory() as session, session.begin():
@@ -746,9 +745,15 @@ async def create_deposit_request(
         if wallet.currency != "USD":
             return "wallet_currency_mismatch"
 
+        if payment_method not in {"oxapay", "binance", "bybit", "ccp", "baridimob"}:
+            return "invalid_method"
+        if amount_dzd < method_minimum_dzd(payment_method):
+            return "below_minimum"
         setting = await session.get(AppSetting, "dzd_per_usd")
         rate_text = setting.value if setting else "250"
         quoted = quote_usd_minor(amount_dzd, Decimal(rate_text))
+        if quoted <= 0:
+            return "quote_too_small"
         status = "awaiting_admin" if transaction_reference else "awaiting_receipt"
         item = DepositRequest(
             user_id=user.id,
