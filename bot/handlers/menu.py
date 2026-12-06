@@ -9,6 +9,15 @@ from bot.services.s7sh_client import S7SHClient, S7SHError
 router = Router()
 
 
+def is_catalog_service_visible(item: object) -> bool:
+    """Only publish services explicitly enabled for API ordering."""
+    return (
+        isinstance(item, dict)
+        and item.get("is_available") is True
+        and item.get("api_orderable") is True
+    )
+
+
 def _client() -> S7SHClient | None:
     settings = get_settings()
     key = settings.s7sh_api_key.get_secret_value() if settings.s7sh_api_key else ""
@@ -45,8 +54,7 @@ async def services_handler(message: Message) -> None:
         await message.answer(f"تعذر جلب الخدمات من S7SH: {exc}")
         return
 
-    visible = [item for item in services if isinstance(item, dict)
-               and item.get("is_available") is not False and item.get("api_orderable") is not False]
+    visible = [item for item in services if is_catalog_service_visible(item)]
     if not visible:
         await message.answer("لا توجد خدمات منشورة وقابلة للطلب الآلي لهذا الحساب حاليًا.")
         return
