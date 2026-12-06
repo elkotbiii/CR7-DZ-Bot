@@ -26,7 +26,7 @@ async def register_telegram_user(*, telegram_id: int, username: str | None, firs
         user_id = (await session.execute(statement)).scalar_one()
         wallet_statement = (
             insert(Wallet)
-            .values(user_id=user_id, currency="DZD", balance_minor=0, held_minor=0)
+            .values(user_id=user_id, currency="USD", balance_minor=0, held_minor=0)
             .on_conflict_do_nothing(index_elements=[Wallet.user_id])
         )
         await session.execute(wallet_statement)
