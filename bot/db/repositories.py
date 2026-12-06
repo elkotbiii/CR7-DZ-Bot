@@ -445,6 +445,7 @@ async def list_notification_outbox(limit: int = 20) -> list[dict[str, Any]]:
             {
                 "id": row.id,
                 "order_id": row.order_id,
+                "deposit_id": row.deposit_id,
                 "recipient_telegram_id": row.recipient_telegram_id,
                 "message_text": row.message_text,
                 "status": row.status,
@@ -489,12 +490,13 @@ async def claim_notification_for_send(
                 action="notification_send_claimed",
                 target_type="notification",
                 target_id=str(item.id),
-                details={"order_id": item.order_id, "attempt": item.attempts},
+                details={"order_id": item.order_id, "deposit_id": item.deposit_id, "attempt": item.attempts},
             )
         )
         return {
             "id": item.id,
             "order_id": item.order_id,
+            "deposit_id": item.deposit_id,
             "recipient_telegram_id": item.recipient_telegram_id,
             "message_text": item.message_text,
         }
@@ -721,9 +723,10 @@ async def create_deposit_request(
     amount_dzd: int,
     payment_method: str,
     transaction_reference: str | None = None,
+    admin_telegram_ids: set[int] | None = None,
 ) -> dict[str, Any] | str:
     from sqlalchemy import select
-    from bot.db.models import AppSetting, AuditLog, DepositRequest, User, Wallet
+    from bot.db.models import AppSetting, AuditLog, DepositRequest, NotificationOutbox, User, Wallet
     from bot.services.deposit_rules import method_minimum_dzd, quote_usd_minor
 
     factory = get_session_factory()
@@ -766,6 +769,23 @@ async def create_deposit_request(
         )
         session.add(item)
         await session.flush()
+        for admin_id in sorted({value for value in (admin_telegram_ids or set()) if value > 0}):
+            session.add(
+                NotificationOutbox(
+                    order_id=None,
+                    deposit_id=item.id,
+                    event_key=f"deposit:{item.id}:created:admin:{admin_id}",
+                    recipient_telegram_id=admin_id,
+                    message_text=(
+                        "💳 طلب شحن جديد في CR7-DZ\\n"
+                        f"رقم الطلب: #{item.id}\\n"
+                        f"العميل: {telegram_id}\\n"
+                        f"المبلغ: {amount_dzd:,} DZD عبر {payment_method}\\n"
+                        "راجع /deposits ثم افتح التفاصيل عبر /deposit_receipt ID."
+                    ),
+                    status="pending",
+                )
+            )
         session.add(
             AuditLog(
                 actor_telegram_id=telegram_id,
@@ -798,9 +818,10 @@ async def attach_deposit_receipt(
     file_id: str,
     file_unique_id: str,
     transaction_reference: str | None = None,
+    admin_telegram_ids: set[int] | None = None,
 ) -> str:
     from sqlalchemy import select
-    from bot.db.models import AuditLog, DepositRequest, User
+    from bot.db.models import AuditLog, DepositRequest, NotificationOutbox, User
 
     factory = get_session_factory()
     async with factory() as session, session.begin():
@@ -827,6 +848,23 @@ async def attach_deposit_receipt(
         if transaction_reference:
             item.transaction_reference = transaction_reference[:180]
         item.status = "awaiting_admin"
+        for admin_id in sorted({value for value in (admin_telegram_ids or set()) if value > 0}):
+            session.add(
+                NotificationOutbox(
+                    order_id=None,
+                    deposit_id=item.id,
+                    event_key=f"deposit:{item.id}:receipt:admin:{admin_id}",
+                    recipient_telegram_id=admin_id,
+                    message_text=(
+                        "📨 وصل إيصال جديد لطلب شحن CR7-DZ\\n"
+                        f"رقم الطلب: #{item.id}\\n"
+                        f"العميل: {telegram_id}\\n"
+                        "افتح الإيصال بأمر /deposit_receipt "
+                        f"{item.id} ثم راجع /deposits."
+                    ),
+                    status="pending",
+                )
+            )
         session.add(
             AuditLog(
                 actor_telegram_id=telegram_id,
