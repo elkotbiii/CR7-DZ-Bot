@@ -5,6 +5,7 @@ from aiogram import Bot, Dispatcher
 
 from bot.config import get_settings
 from bot.handlers import admin, menu, start
+from bot.middlewares.access import ActiveUserMiddleware
 
 
 async def main() -> None:
@@ -16,6 +17,9 @@ async def main() -> None:
 
     bot = Bot(token=settings.bot_token.get_secret_value())
     dispatcher = Dispatcher()
+    access_middleware = ActiveUserMiddleware()
+    dispatcher.message.middleware(access_middleware)
+    dispatcher.callback_query.middleware(access_middleware)
     dispatcher.include_routers(start.router, menu.router, admin.router)
 
     try:
