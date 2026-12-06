@@ -203,3 +203,104 @@ async def get_user_active_status(telegram_id: int) -> bool | None:
         return await session.scalar(
             select(User.is_active).where(User.telegram_id == telegram_id)
         )
+
+
+async def list_orders_for_telegram_user(telegram_id: int, limit: int = 10) -> list[dict[str, Any]]:
+    """Return only the requesting Telegram user's orders, newest first."""
+    from sqlalchemy import select
+
+    from bot.db.models import Order
+
+    factory = get_session_factory()
+    async with factory() as session:
+        statement = (
+            select(
+                Order.id,
+                Order.order_uuid,
+                Order.service_id,
+                Order.merchant_item_ref,
+                Order.payment_status,
+                Order.fulfillment_status,
+                Order.notification_status,
+                Order.provider_status,
+                Order.total_minor,
+                Order.currency,
+                Order.created_at,
+                Order.estimated_completion_at,
+                Order.rejection_reason,
+            )
+            .join(User, User.id == Order.user_id)
+            .where(User.telegram_id == telegram_id)
+            .order_by(Order.created_at.desc(), Order.id.desc())
+            .limit(max(1, min(limit, 20)))
+        )
+        rows = (await session.execute(statement)).all()
+        return [
+            {
+                "id": row.id,
+                "order_uuid": row.order_uuid,
+                "service_id": row.service_id,
+                "item_ref": row.merchant_item_ref,
+                "payment_status": row.payment_status,
+                "fulfillment_status": row.fulfillment_status,
+                "notification_status": row.notification_status,
+                "provider_status": row.provider_status,
+                "total_minor": row.total_minor,
+                "currency": row.currency,
+                "created_at": row.created_at,
+                "estimated_completion_at": row.estimated_completion_at,
+                "rejection_reason": row.rejection_reason,
+            }
+            for row in rows
+        ]
+
+
+async def list_recent_orders_admin(limit: int = 20) -> list[dict[str, Any]]:
+    """Return a bounded order overview for server-authorized administrators."""
+    from sqlalchemy import select
+
+    from bot.db.models import Order
+
+    factory = get_session_factory()
+    async with factory() as session:
+        statement = (
+            select(
+                Order.id,
+                Order.order_uuid,
+                Order.service_id,
+                Order.merchant_item_ref,
+                Order.payment_status,
+                Order.fulfillment_status,
+                Order.notification_status,
+                Order.provider_status,
+                Order.total_minor,
+                Order.currency,
+                Order.created_at,
+                User.telegram_id,
+                User.username,
+                User.first_name,
+            )
+            .join(User, User.id == Order.user_id)
+            .order_by(Order.created_at.desc(), Order.id.desc())
+            .limit(max(1, min(limit, 50)))
+        )
+        rows = (await session.execute(statement)).all()
+        return [
+            {
+                "id": row.id,
+                "order_uuid": row.order_uuid,
+                "service_id": row.service_id,
+                "item_ref": row.merchant_item_ref,
+                "payment_status": row.payment_status,
+                "fulfillment_status": row.fulfillment_status,
+                "notification_status": row.notification_status,
+                "provider_status": row.provider_status,
+                "total_minor": row.total_minor,
+                "currency": row.currency,
+                "created_at": row.created_at,
+                "telegram_id": row.telegram_id,
+                "username": row.username,
+                "first_name": row.first_name,
+            }
+            for row in rows
+        ]
