@@ -55,3 +55,41 @@ def test_deposit_admin_detail_repository_is_exposed_without_receipt_file_id():
     assert '"receipt_file_id": deposit.receipt_file_id' not in source
     assert "NotificationOutbox.deposit_id == deposit_id" in source
     assert 'AuditLog.target_type == "deposit"' in source
+
+
+def test_deposit_outbox_messages_use_real_line_breaks():
+    import inspect
+
+    from bot.db.repositories import attach_deposit_receipt, create_deposit_request
+
+    for function in (create_deposit_request, attach_deposit_receipt):
+        source = inspect.getsource(function)
+        assert r"\\n" not in source
+        assert r"\n" in source
+
+
+def test_deposit_approval_locks_rows_and_ledger_reference_is_unique():
+    import inspect
+
+    from bot.db import repositories
+    from bot.db.models import WalletLedger
+
+    source = inspect.getsource(repositories.approve_deposit_request)
+    assert source.count(".with_for_update()") >= 2
+    assert 'deposit.status != "awaiting_admin"' in source
+    assert WalletLedger.__table__.c.reference.unique is True
+
+
+def test_deposit_notification_migration_refuses_lossy_downgrade():
+    from pathlib import Path
+
+    migration = (
+        Path(__file__).resolve().parents[1]
+        / "migrations"
+        / "versions"
+        / "0005_deposit_notification_outbox.py"
+    ).read_text(encoding="utf-8")
+    guard = migration.index("cannot downgrade notification outbox while deposit notifications exist")
+    destructive = migration.index('op.drop_column("deposit_id")')
+    assert "WHERE deposit_id IS NOT NULL" in migration
+    assert guard < destructive
