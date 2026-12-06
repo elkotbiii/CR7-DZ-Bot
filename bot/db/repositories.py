@@ -10,8 +10,7 @@ from bot.db.models import CatalogService, User, Wallet
 
 async def register_telegram_user(*, telegram_id: int, username: str | None, first_name: str | None, language_code: str | None, admin_ids: set[int]) -> None:
     factory = get_session_factory()
-    async with factory() as session:
-        async with session.begin():
+    async with factory() as session, session.begin():
             statement = (
                 insert(User)
                 .values(telegram_id=telegram_id, username=username, first_name=first_name,
