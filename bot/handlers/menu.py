@@ -2,7 +2,7 @@ from aiogram import F, Router
 from aiogram.types import CallbackQuery, Message
 
 from bot.config import get_settings
-from bot.db.repositories import sync_catalog_services
+from bot.db.repositories import get_wallet_snapshot, sync_catalog_services
 from bot.keyboards.catalog import service_keyboard
 from bot.services.s7sh_client import S7SHClient, S7SHError
 
@@ -100,23 +100,34 @@ async def service_detail_handler(callback: CallbackQuery) -> None:
 
 @router.message(F.text == "👤 حسابي")
 async def account_handler(message: Message) -> None:
-    client = _client()
-    if client is None:
-        await message.answer("لم يتم ربط حساب S7SH بعد. حسابك المحلي سيظهر بعد إعداد التخزين الدائم.")
+    settings = get_settings()
+    user = message.from_user
+    if user is None or not settings.database_url:
+        await message.answer(
+            "👤 حساب CR7-DZ المحلي غير متاح بعد. يلزم إعداد PostgreSQL ثم بدء البوت لتسجيل حسابك."
+        )
         return
-    try:
-        profile = await client.get_profile()
-    except S7SHError as exc:
-        await message.answer(f"تعذر قراءة حساب S7SH: {exc}")
-        return
-    await message.answer(
-        "👤 ملف حساب الربط S7SH\n"
-        f"الحالة: {profile.get('state', 'غير معروف')}\n"
-        f"الرصيد المتاح: {profile.get('balance', '—')} {profile.get('currency', '')}\n"
-        f"الرصيد المحجوز: {profile.get('held_minor', '—')} (بوحدة minor)\n"
-        "هذا رصيد حساب الربط لدى S7SH، وليس محفظة العميل داخل CR7-DZ."
-    )
 
+    try:
+        wallet = await get_wallet_snapshot(user.id)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Failed to read local wallet snapshot")
+        await message.answer("تعذر قراءة محفظتك الآن. حاول مرة أخرى لاحقًا.")
+        return
+
+    if wallet is None:
+        await message.answer("لم يُسجّل حسابك في قاعدة البيانات بعد. أرسل /start ثم حاول مجددًا.")
+        return
+
+    balance_whole, balance_fraction = divmod(int(wallet["balance_minor"]), 100)
+    held_whole, held_fraction = divmod(int(wallet["held_minor"]), 100)
+    await message.answer(
+        "👤 حسابك في CR7-DZ\n"
+        f"💰 الرصيد المتاح: {balance_whole:,}.{balance_fraction:02d} {wallet['currency']}\n"
+        f"🔒 الرصيد المحجوز: {held_whole:,}.{held_fraction:02d} {wallet['currency']}\n"
+        "هذه محفظتك المحلية في CR7-DZ. لا يتم عرض رصيد حساب S7SH هنا."
+    )
 
 @router.message(F.text == "💳 شحن الرصيد")
 async def deposit_handler(message: Message) -> None:
