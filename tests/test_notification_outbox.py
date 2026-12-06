@@ -8,6 +8,10 @@ def test_notification_outbox_table_is_part_of_database_metadata():
     assert "uq_cr7_notification_event_key" in constraints
     assert "ck_cr7_notification_status" in constraints
     assert "order_id" in NotificationOutbox.__table__.columns
+    assert "deposit_id" in NotificationOutbox.__table__.columns
+    assert NotificationOutbox.__table__.c.order_id.nullable is True
+    assert NotificationOutbox.__table__.c.deposit_id.nullable is True
+    assert "ck_cr7_notification_one_source" in constraints
     assert "recipient_telegram_id" in NotificationOutbox.__table__.columns
     assert "attempts" in NotificationOutbox.__table__.columns
 
