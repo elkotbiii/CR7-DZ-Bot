@@ -317,8 +317,9 @@ async def update_order_fulfillment_status(
 
     from sqlalchemy import select
 
-    from bot.db.models import AuditLog, Order
+    from bot.db.models import AuditLog, NotificationOutbox, Order, User
     from bot.services.order_lifecycle import can_transition_fulfillment
+    from bot.services.notifications import build_fulfillment_notification
 
     reason = rejection_reason.strip() if rejection_reason else None
     if target_status == "rejected" and not reason:
@@ -339,12 +340,32 @@ async def update_order_fulfillment_status(
         if not can_transition_fulfillment(previous, target_status):
             return "invalid_transition"
 
+        recipient_id = await session.scalar(
+            select(User.telegram_id).where(User.id == order.user_id)
+        )
+        if recipient_id is None:
+            return "recipient_not_found"
+
         order.fulfillment_status = target_status
+        order.notification_status = "pending"
         if target_status == "rejected":
             order.rejection_reason = reason
         elif target_status == "completed":
             order.completed_at = datetime.now(timezone.utc)
 
+        session.add(
+            NotificationOutbox(
+                order_id=order.id,
+                event_key=f"order:{order.id}:fulfillment:{target_status}",
+                recipient_telegram_id=recipient_id,
+                message_text=build_fulfillment_notification(
+                    order_id=order.id,
+                    fulfillment_status=target_status,
+                    rejection_reason=reason,
+                ),
+                status="pending",
+            )
+        )
         session.add(
             AuditLog(
                 actor_telegram_id=actor_telegram_id,
@@ -400,6 +421,231 @@ async def set_order_estimated_completion(
                 target_type="order",
                 target_id=str(order.id),
                 details={"estimated_completion_at": estimated_completion_at.isoformat()},
+            )
+        )
+        return "updated"
+
+async def list_notification_outbox(limit: int = 20) -> list[dict[str, Any]]:
+    """List recent notification attempts for an administrator."""
+    from sqlalchemy import select
+
+    from bot.db.models import NotificationOutbox
+
+    factory = get_session_factory()
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(NotificationOutbox)
+                .order_by(NotificationOutbox.created_at.desc(), NotificationOutbox.id.desc())
+                .limit(max(1, min(limit, 50)))
+            )
+        ).scalars().all()
+        return [
+            {
+                "id": row.id,
+                "order_id": row.order_id,
+                "recipient_telegram_id": row.recipient_telegram_id,
+                "message_text": row.message_text,
+                "status": row.status,
+                "attempts": row.attempts,
+                "last_error": row.last_error,
+                "created_at": row.created_at,
+                "sent_at": row.sent_at,
+                "telegram_message_id": row.telegram_message_id,
+            }
+            for row in rows
+        ]
+
+
+async def claim_notification_for_send(
+    *, notification_id: int, actor_telegram_id: int
+) -> dict[str, Any] | str:
+    """Atomically claim one pending event; sending rows are never auto-reclaimed."""
+    from sqlalchemy import select
+
+    from bot.db.models import AuditLog, NotificationOutbox
+
+    factory = get_session_factory()
+    async with factory() as session, session.begin():
+        item = (
+            await session.execute(
+                select(NotificationOutbox)
+                .where(NotificationOutbox.id == notification_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if item is None:
+            return "not_found"
+        if item.status != "pending":
+            return f"not_pending:{item.status}"
+
+        item.status = "sending"
+        item.attempts += 1
+        item.last_error = None
+        session.add(
+            AuditLog(
+                actor_telegram_id=actor_telegram_id,
+                action="notification_send_claimed",
+                target_type="notification",
+                target_id=str(item.id),
+                details={"order_id": item.order_id, "attempt": item.attempts},
+            )
+        )
+        return {
+            "id": item.id,
+            "order_id": item.order_id,
+            "recipient_telegram_id": item.recipient_telegram_id,
+            "message_text": item.message_text,
+        }
+
+
+async def finish_notification_attempt(
+    *,
+    notification_id: int,
+    actor_telegram_id: int,
+    outcome: str,
+    error: str | None = None,
+    telegram_message_id: int | None = None,
+) -> str:
+    """Record sent/definite failure/ambiguous outcome after one Telegram attempt."""
+    from datetime import datetime, timezone
+
+    from sqlalchemy import select
+
+    from bot.db.models import AuditLog, NotificationOutbox, Order
+
+    if outcome not in {"sent", "failed", "unknown"}:
+        return "invalid_outcome"
+
+    factory = get_session_factory()
+    async with factory() as session, session.begin():
+        item = (
+            await session.execute(
+                select(NotificationOutbox)
+                .where(NotificationOutbox.id == notification_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if item is None:
+            return "not_found"
+        if item.status != "sending":
+            return "not_sending"
+
+        item.status = outcome
+        item.last_error = error[:1000] if error else None
+        if outcome == "sent":
+            item.sent_at = datetime.now(timezone.utc)
+            item.telegram_message_id = telegram_message_id
+
+        order = (
+            await session.execute(
+                select(Order).where(Order.id == item.order_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if order is not None:
+            order.notification_status = "sent" if outcome == "sent" else "failed"
+
+        session.add(
+            AuditLog(
+                actor_telegram_id=actor_telegram_id,
+                action=f"notification_{outcome}",
+                target_type="notification",
+                target_id=str(item.id),
+                details={
+                    "order_id": item.order_id,
+                    "attempt": item.attempts,
+                    "telegram_message_id": telegram_message_id,
+                    "error": error[:300] if error else None,
+                },
+            )
+        )
+        return "updated"
+
+
+async def retry_definitely_failed_notification(
+    *, notification_id: int, actor_telegram_id: int
+) -> str:
+    """Requeue only explicit Telegram rejections, never ambiguous network outcomes."""
+    from sqlalchemy import select
+
+    from bot.db.models import AuditLog, NotificationOutbox, Order
+
+    factory = get_session_factory()
+    async with factory() as session, session.begin():
+        item = (
+            await session.execute(
+                select(NotificationOutbox)
+                .where(NotificationOutbox.id == notification_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if item is None:
+            return "not_found"
+        if item.status != "failed":
+            return f"not_retryable:{item.status}"
+
+        item.status = "pending"
+        item.last_error = None
+        order = (
+            await session.execute(
+                select(Order).where(Order.id == item.order_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if order is not None:
+            order.notification_status = "pending"
+
+        session.add(
+            AuditLog(
+                actor_telegram_id=actor_telegram_id,
+                action="notification_requeued",
+                target_type="notification",
+                target_id=str(item.id),
+                details={"order_id": item.order_id, "attempts": item.attempts},
+            )
+        )
+        return "updated"
+
+
+async def confirm_notification_delivered(
+    *, notification_id: int, actor_telegram_id: int
+) -> str:
+    """Resolve a sending/unknown event as sent after an administrator verifies delivery."""
+    from datetime import datetime, timezone
+
+    from sqlalchemy import select
+
+    from bot.db.models import AuditLog, NotificationOutbox, Order
+
+    factory = get_session_factory()
+    async with factory() as session, session.begin():
+        item = (
+            await session.execute(
+                select(NotificationOutbox)
+                .where(NotificationOutbox.id == notification_id)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if item is None:
+            return "not_found"
+        if item.status not in {"sending", "unknown"}:
+            return f"not_confirmable:{item.status}"
+
+        item.status = "sent"
+        item.sent_at = datetime.now(timezone.utc)
+        order = (
+            await session.execute(
+                select(Order).where(Order.id == item.order_id).with_for_update()
+            )
+        ).scalar_one_or_none()
+        if order is not None:
+            order.notification_status = "sent"
+        session.add(
+            AuditLog(
+                actor_telegram_id=actor_telegram_id,
+                action="notification_delivery_confirmed",
+                target_type="notification",
+                target_id=str(item.id),
+                details={"order_id": item.order_id, "attempts": item.attempts},
             )
         )
         return "updated"
