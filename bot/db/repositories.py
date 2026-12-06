@@ -192,3 +192,14 @@ async def list_catalog_services(limit: int = 20) -> list[dict[str, Any]]:
             }
             for row in rows
         ]
+
+
+async def get_user_active_status(telegram_id: int) -> bool | None:
+    """Return account activity, or None when the Telegram account is not registered."""
+    from sqlalchemy import select
+
+    factory = get_session_factory()
+    async with factory() as session:
+        return await session.scalar(
+            select(User.is_active).where(User.telegram_id == telegram_id)
+        )
