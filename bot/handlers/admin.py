@@ -1,9 +1,13 @@
 from aiogram import Router
-from aiogram.filters import Command
+from aiogram.filters import Command, CommandObject
 from aiogram.types import Message
 
 from bot.config import get_settings
-from bot.db.repositories import get_admin_dashboard_stats
+from bot.db.repositories import (
+    get_admin_dashboard_stats,
+    list_recent_users,
+    set_user_active_status,
+)
 from bot.services.s7sh_client import S7SHClient, S7SHError
 
 router = Router()
@@ -53,3 +57,83 @@ async def admin_handler(message: Message) -> None:
         "المراحل التالية: إدارة الكتالوج، مزامنة الأسعار، الطلبات، الإيداعات، التذاكر والتقارير.\n\n"
         "🔒 الشراء الحقيقي والدفع وتعديل الأرصدة مقفلة حتى اكتمال قاعدة البيانات وموافقة التفعيل."
     )
+
+
+
+def _is_admin(message: Message) -> bool:
+    settings = get_settings()
+    return message.from_user is not None and message.from_user.id in settings.admin_id_set
+
+
+@router.message(Command("users"))
+async def users_handler(message: Message) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    settings = get_settings()
+    if not settings.database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+    try:
+        users = await list_recent_users(10)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Admin user listing failed")
+        await message.answer("تعذر جلب قائمة المستخدمين الآن.")
+        return
+    if not users:
+        await message.answer("لا يوجد مستخدمون مسجلون حتى الآن.")
+        return
+    lines = ["👥 آخر المستخدمين المسجلين:"]
+    for user in users:
+        name = user["first_name"] or user["username"] or "بدون اسم"
+        state = "نشط" if user["is_active"] else "محظور"
+        role = " · إدارة" if user["is_admin"] else ""
+        lines.append(f"• {name} — <code>{user['telegram_id']}</code> — {state}{role}")
+    await message.answer("\\n".join(lines), parse_mode="HTML")
+
+
+async def _change_user_status(message: Message, command: CommandObject, is_active: bool) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    settings = get_settings()
+    if not settings.database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+    raw_id = (command.args or "").strip()
+    if not raw_id.isdecimal():
+        await message.answer("استخدم الأمر متبوعًا بمعرّف Telegram رقمي. مثال: /ban 123456789")
+        return
+    target_id = int(raw_id)
+    actor_id = message.from_user.id
+    try:
+        result = await set_user_active_status(
+            target_telegram_id=target_id,
+            actor_telegram_id=actor_id,
+            is_active=is_active,
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Admin user status update failed")
+        await message.answer("تعذر تحديث حالة المستخدم. لم يتم تأكيد أي تغيير.")
+        return
+
+    messages = {
+        "updated": "تم تحديث حالة المستخدم بنجاح.",
+        "not_found": "لم يتم العثور على هذا المستخدم.",
+        "admin_protected": "لا يمكن حظر أو إلغاء تفعيل حساب إداري.",
+        "self_protected": "لا يمكنك تغيير حالة حسابك من هذا الأمر.",
+        "unchanged": "حالة المستخدم مطابقة بالفعل للطلب.",
+    }
+    await message.answer(messages[result])
+
+
+@router.message(Command("ban"))
+async def ban_handler(message: Message, command: CommandObject) -> None:
+    await _change_user_status(message, command, False)
+
+
+@router.message(Command("unban"))
+async def unban_handler(message: Message, command: CommandObject) -> None:
+    await _change_user_status(message, command, True)
