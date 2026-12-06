@@ -77,3 +77,8 @@ def test_catalog_requires_explicit_available_and_orderable_flags():
     assert not is_catalog_service_visible({"id": 5, "is_available": True, "api_orderable": False})
     assert not is_catalog_service_visible(None)
     assert not is_catalog_service_visible("malformed")
+
+
+def test_catalog_visibility_rejects_truthy_non_boolean_values():
+    assert not is_catalog_service_visible({"id": 6, "is_available": "true", "api_orderable": True})
+    assert not is_catalog_service_visible({"id": 7, "is_available": 1, "api_orderable": True})
