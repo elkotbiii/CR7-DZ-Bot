@@ -44,3 +44,11 @@ def test_admin_commands_require_positive_decimal_telegram_id():
     assert _parse_target_telegram_id("") is None
     assert _parse_target_telegram_id("-123") is None
     assert _parse_target_telegram_id("123 abc") is None
+
+
+
+def test_order_status_columns_have_database_constraints():
+    constraints = {constraint.name for constraint in Order.__table__.constraints}
+    assert "ck_cr7_order_payment_status" in constraints
+    assert "ck_cr7_order_fulfillment_status" in constraints
+    assert "ck_cr7_order_notification_status" in constraints
