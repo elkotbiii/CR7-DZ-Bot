@@ -90,6 +90,7 @@ def test_deposit_notification_migration_refuses_lossy_downgrade():
         / "0005_deposit_notification_outbox.py"
     ).read_text(encoding="utf-8")
     guard = migration.index("cannot downgrade notification outbox while deposit notifications exist")
-    destructive = migration.index('op.drop_column("deposit_id")')
+    destructive = migration.index("op.drop_column(")
+    assert '"deposit_id"' in migration[destructive:destructive + 120]
     assert "WHERE deposit_id IS NOT NULL" in migration
     assert guard < destructive
