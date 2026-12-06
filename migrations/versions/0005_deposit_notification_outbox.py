@@ -62,6 +62,14 @@ def upgrade():
 
 def downgrade():
     bind = op.get_bind()
+    deposit_notifications = bind.execute(
+        sa.text("SELECT COUNT(*) FROM cr7_notification_outbox WHERE deposit_id IS NOT NULL")
+    ).scalar_one()
+    if deposit_notifications:
+        raise RuntimeError(
+            "cannot downgrade notification outbox while deposit notifications exist; "
+            "archive or remove them explicitly before retrying"
+        )
     inspector = sa.inspect(bind)
     if "cr7_notification_outbox" not in inspector.get_table_names():
         return
