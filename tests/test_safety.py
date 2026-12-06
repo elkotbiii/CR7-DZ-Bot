@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from bot.services.s7sh_client import S7SHClient
 from bot.handlers.menu import is_catalog_service_visible
+from bot.keyboards.catalog import service_keyboard
 
 
 def test_live_order_creation_is_disabled():
@@ -49,8 +50,6 @@ def test_base_url_must_use_https():
         assert "HTTPS" in str(exc)
     else:
         raise AssertionError("Non-HTTPS API URL must be rejected.")
-
-from bot.keyboards.catalog import service_keyboard
 
 
 def test_catalog_keyboard_uses_callback_ids_only():
