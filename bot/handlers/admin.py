@@ -77,7 +77,7 @@ async def admin_handler(message: Message) -> None:
         "إدارة التنفيذ: /order_process و /order_complete و /order_reject و /order_eta.\n"
         "الإشعارات: /notifications و /notification_send و /notification_retry و /notification_confirm.\n"
         "الإيداعات: /deposits و /deposit_receipt و /deposit_approve و /deposit_reject و /deposit_rate.\n\n"
-        "🔒 الشراء الحقيقي والدفع وتعديل الأرصدة مقفلة حتى اكتمال قاعدة البيانات وموافقة التفعيل."
+        "🔒 الشراء والخصم والاسترداد والدفع الآلي مقفلة. اعتماد الإيداع اليدوي متاح بعد تحقق الإدارة فقط."
     )
 
 
