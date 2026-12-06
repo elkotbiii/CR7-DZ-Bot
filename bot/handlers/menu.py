@@ -1,11 +1,27 @@
 from aiogram import F, Router
+from aiogram.filters import Command, CommandObject
 from aiogram.types import CallbackQuery, Message
 
 from bot.config import get_settings
-from bot.db.repositories import get_wallet_snapshot, list_orders_for_telegram_user, sync_catalog_services
+from bot.db.repositories import (
+    get_wallet_snapshot,
+    list_orders_for_telegram_user,
+    sync_catalog_services,
+    create_deposit_request,
+    attach_deposit_receipt,
+    list_user_deposit_requests,
+    get_deposit_exchange_rate,
+)
 from bot.keyboards.catalog import service_keyboard
 from bot.services.s7sh_client import S7SHClient, S7SHError
 from bot.handlers.order_views import customer_order_card
+from bot.services.deposit_rules import (
+    PAYMENT_METHODS,
+    format_usd_minor,
+    method_minimum_dzd,
+    normalize_payment_method,
+    parse_positive_dzd_amount,
+)
 
 router = Router()
 
@@ -132,7 +148,138 @@ async def account_handler(message: Message) -> None:
 
 @router.message(F.text == "💳 شحن الرصيد")
 async def deposit_handler(message: Message) -> None:
-    await message.answer("💳 شحن رصيد CR7-DZ\nوسائل الدفع لم تُفعّل بعد؛ لا ترسل أموالًا الآن.")
+    try:
+        rate = await get_deposit_exchange_rate()
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Failed to read deposit exchange rate")
+        await message.answer("تعذر قراءة سعر الصرف الآن.")
+        return
+    await message.answer(
+        "💳 شحن محفظة CR7-DZ بالدولار\n"
+        "الوسائل المقبولة فقط: OxaPay، Binance، Bybit، CCP، BaridiMob.\n"
+        "الحد الأدنى لـ CCP وBaridiMob هو 500 دج.\n"
+        f"سعر التحويل الحالي: 1 USD = {rate} DZD.\n"
+        "كل طلب يخضع لمراجعة الإدارة، ولا يضاف الرصيد قبل الموافقة.\n"
+        "⚠️ بيانات الاستلام الرسمية لم تُضبط بعد؛ لا ترسل أموالًا حتى تظهر لك بيانات التحويل المعتمدة.\n\n"
+        "لإنشاء طلب: /deposit المبلغ طريقة الدفع [رقم العملية]\n"
+        "مثال: /deposit 1000 CCP\n"
+        "بعد الدفع وفق بيانات الاستلام المعتمدة، أرسل صورة الإيصال هنا.\n"
+        "لعرض طلباتك: /my_deposits"
+    )
+
+
+@router.message(Command("deposit"))
+async def create_deposit_handler(message: Message, command: CommandObject) -> None:
+    if message.from_user is None or not get_settings().database_url:
+        await message.answer("يلزم تسجيل حسابك وإعداد PostgreSQL أولًا.")
+        return
+    parts = (command.args or "").strip().split(maxsplit=2)
+    if len(parts) < 2:
+        await message.answer("استخدم: /deposit المبلغ طريقة_الدفع [رقم_العملية]\nمثال: /deposit 1000 CCP")
+        return
+    amount = parse_positive_dzd_amount(parts[0])
+    method = normalize_payment_method(parts[1])
+    if amount is None or method is None:
+        await message.answer("المبلغ يجب أن يكون عددًا صحيحًا موجبًا، وطريقة الدفع من الوسائل المعتمدة فقط.")
+        return
+    minimum = method_minimum_dzd(method)
+    if amount < minimum:
+        await message.answer(f"الحد الأدنى لطريقة {PAYMENT_METHODS[method]} هو {minimum} دج.")
+        return
+    reference = parts[2].strip() if len(parts) > 2 else None
+    if reference and len(reference) > 180:
+        await message.answer("رقم العملية طويل جدًا.")
+        return
+    try:
+        result = await create_deposit_request(
+            telegram_id=message.from_user.id,
+            amount_dzd=amount,
+            payment_method=method,
+            transaction_reference=reference,
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Deposit request creation failed")
+        await message.answer("تعذر إنشاء طلب الشحن. لم يتم تغيير رصيدك.")
+        return
+    if isinstance(result, str):
+        messages = {
+            "user_not_found": "لم يتم العثور على حسابك. أرسل /start أولًا.",
+            "wallet_not_found": "محفظتك غير موجودة. تواصل مع الإدارة.",
+            "wallet_currency_mismatch": "محفظتك ليست بالدولار؛ أوقفنا الطلب لحماية رصيدك.",
+        }
+        await message.answer(messages.get(result, "تعذر إنشاء طلب الشحن."))
+        return
+    status_text = "بانتظار مراجعة الإدارة بسبب إدخال رقم العملية" if reference else "بانتظار إرفاق صورة الإيصال"
+    await message.answer(
+        f"✅ تم إنشاء طلب الشحن #{result['id']}\n"
+        f"المبلغ: {amount:,} DZD\n"
+        f"السعر المحفوظ: 1 USD = {result['exchange_rate']} DZD\n"
+        f"القيمة التقديرية: {format_usd_minor(result['quoted_credit_minor'])}\n"
+        f"الطريقة: {PAYMENT_METHODS[method]}\n"
+        f"الحالة: {status_text}\n"
+        "لم تتم إضافة أي رصيد. لا ترسل المال قبل التأكد من بيانات الاستلام الرسمية."
+    )
+
+
+@router.message(F.photo)
+async def deposit_receipt_handler(message: Message) -> None:
+    if message.from_user is None or not get_settings().database_url:
+        return
+    photo = message.photo[-1]
+    try:
+        result = await attach_deposit_receipt(
+            telegram_id=message.from_user.id,
+            file_id=photo.file_id,
+            file_unique_id=photo.file_unique_id,
+            transaction_reference=(message.caption or "").strip() or None,
+        )
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Deposit receipt attachment failed")
+        await message.answer("تعذر حفظ الإيصال. حاول مجددًا.")
+        return
+    if result == "submitted":
+        await message.answer("📨 تم إرفاق الإيصال وإرسال طلبك إلى مراجعة الإدارة. لم يُضف أي رصيد بعد.")
+    elif result == "no_receipt_request":
+        await message.answer("لا يوجد طلب شحن ينتظر إيصالًا. أنشئ طلبًا أولًا عبر /deposit.")
+    else:
+        await message.answer("لم يتم العثور على حسابك النشط.")
+
+
+@router.message(Command("my_deposits"))
+async def my_deposits_handler(message: Message) -> None:
+    if message.from_user is None or not get_settings().database_url:
+        await message.answer("سجل طلبات الشحن غير متاح حاليًا.")
+        return
+    try:
+        items = await list_user_deposit_requests(message.from_user.id, 10)
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Customer deposit history failed")
+        await message.answer("تعذر قراءة طلبات الشحن.")
+        return
+    if not items:
+        await message.answer("لا توجد طلبات شحن لحسابك.")
+        return
+    labels = {
+        "awaiting_receipt": "بانتظار الإيصال",
+        "awaiting_admin": "بانتظار مراجعة الإدارة",
+        "approved": "مقبول ومضاف للمحفظة",
+        "rejected": "مرفوض",
+    }
+    lines = ["💳 آخر طلبات الشحن:"]
+    for item in items:
+        lines.append(
+            f"#{item['id']} · {item['amount_dzd']:,} DZD · "
+            f"{PAYMENT_METHODS.get(item['payment_method'], item['payment_method'])} · "
+            f"{format_usd_minor(item['approved_credit_minor'] or item['quoted_credit_minor'])} · "
+            f"{labels.get(item['status'], item['status'])}"
+        )
+        if item["rejection_reason"]:
+            lines.append(f"سبب الرفض: {item['rejection_reason'][:300]}")
+    await message.answer("\n".join(lines))
 
 
 @router.message(F.text == "📦 طلباتي")
