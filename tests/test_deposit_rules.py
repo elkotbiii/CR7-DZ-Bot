@@ -72,3 +72,20 @@ def test_admin_adjustment_amount_must_be_positive_usd_with_two_decimals():
     assert parse_usd_minor("1.001") is None
     assert parse_usd_minor("NaN") is None
     assert parse_usd_minor("92233720368547758.08") is None
+
+
+def test_wallet_reconciliation_is_read_only_and_compares_full_ledger_totals():
+    import inspect
+
+    from bot.db import repositories
+
+    assert callable(repositories.get_wallet_ledger_reconciliation)
+    source = inspect.getsource(repositories.get_wallet_ledger_reconciliation)
+    assert "func.sum(WalletLedger.amount_minor)" in source
+    assert "Wallet.balance_minor" in source
+    assert "Wallet.held_minor" in source
+    assert "WalletLedger.currency != \"USD\"" in source
+    assert "mismatch_count" in source
+    assert "session.begin()" not in source
+    assert "Wallet.balance_minor =" not in source
+    assert "WalletLedger(" not in source
