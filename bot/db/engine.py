@@ -17,6 +17,13 @@ def normalize_database_url(value: str) -> str:
     return value
 
 
+def normalize_sync_database_url(value: str) -> str:
+    """Return a PostgreSQL URL for Alembic's synchronous SQLAlchemy engine."""
+    return normalize_database_url(value).replace(
+        "postgresql+asyncpg://", "postgresql+psycopg://", 1
+    )
+
+
 @lru_cache(maxsize=1)
 def get_engine():
     settings = get_settings()
