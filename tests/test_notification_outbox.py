@@ -105,7 +105,7 @@ def test_deposit_customer_notification_templates_are_status_specific():
     assert "تم اعتماد" in approved
     assert "#51" in approved
     assert "12.34 USD" in approved
-    assert "\\n" in approved
+    assert "\n" in approved
 
     rejected = build_deposit_notification(
         deposit_id=52, outcome="rejected", rejection_reason="إيصال غير واضح"
