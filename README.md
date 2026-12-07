@@ -75,6 +75,7 @@
 - `/notification_retry ID` يعيد إدراج حالات الرفض المؤكد من Telegram فقط.
 - `/notification_confirm ID` يسجل نجاح الحالات `sending` أو `unknown` بعد تحقق الإدارة من وصول الرسالة.
 - عند إنشاء طلب إيداع أو إرفاق إيصال، تُنشأ إشعارات إدارية لكل معرف في `ADMIN_IDS` داخل معاملة الإيداع نفسها؛ وتحتوي الرسالة على رقم الإيداع فقط، ولا تكشف Telegram file_id. استخدم `/notification_send ID` للإرسال اليدوي بعد مراجعة `/deposits` أو فتح الإيصال عبر `/deposit_receipt ID`.
+- عند اعتماد الإيداع أو رفضه، يُنشأ أيضًا إشعار مستقل للعميل داخل معاملة المراجعة نفسها بمفتاح فريد `deposit:ID:approved` أو `deposit:ID:rejected`. إشعار الاعتماد يذكر مبلغ USD المضاف، وإشعار الرفض يذكر السبب؛ كلاهما يبقى `pending` ولا يُرسل تلقائيًا. راجعه عبر `/notifications` ثم أرسله يدويًا باستخدام `/notification_send ID`.
 - لا تتم إعادة محاولة حالات الاتصال غير المؤكدة تلقائيًا؛ لأن Telegram لا يوفر مفتاح idempotency لإرسال الرسائل، وقد يؤدي تكرار المحاولة بعد انقطاع الاتصال إلى رسالة مكررة.
 - أضفنا migrations `0003_notification_outbox` و`0005_deposit_notification_outbox`. بعد أخذ الموافقة وتجهيز PostgreSQL، يطبق `alembic upgrade head` هذه الجداول والتعديلات؛ لم يتم تشغيل migration على قاعدة بيانات فعلية.
 
