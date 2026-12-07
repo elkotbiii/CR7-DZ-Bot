@@ -18,6 +18,13 @@
 - `S7SH_HMAC_SECRET`: سر HMAC ذو 64 حرفًا إذا كانت طريقة HMAC مفعّلة؛ اتركه فارغًا لحساب IP.
 - `S7SH_BASE_URL`: افتراضيًا `https://api.s7shapp.com/api/client/v1`.
 
+## متطلبات تشغيل Railway ومنع تكرار النسخ
+- شغّل الخدمة كـ Worker لخدمة Telegram long polling؛ لا يحتاج المشروع إلى HTTP web server أو health-check endpoint.
+- يجب ضبط نسخة واحدة في إعدادات Railway. كما يحجز البوت PostgreSQL session-level advisory lock طوال polling، ويرفض بدء نسخة ثانية عند وجود نسخة تحمل القفل.
+- يتطلب قفل النسخة اتصال PostgreSQL مباشرًا يحافظ على الجلسة طوال مدة الاتصال، وليس اتصالًا يبدّل الجلسات بين المعاملات.
+- `DATABASE_URL` و`ADMIN_IDS` مطلوبان لبدء التشغيل؛ يتوقف البوت برسالة واضحة إذا غاب أحدهما.
+- لا تُشغّل migrations تلقائيًا عند بدء الخدمة؛ تبقى خطوة مستقلة بعد مراجعة قاعدة البيانات وموافقتك.
+
 ## تشغيل محلي أو Railway
 1. ثبّت الاعتماديات: `pip install -r requirements.txt`.
 2. شغّل البوت: `python -m bot.main`.
