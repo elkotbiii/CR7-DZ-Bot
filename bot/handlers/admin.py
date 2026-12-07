@@ -26,6 +26,7 @@ from bot.db.repositories import (
     approve_deposit_request,
     reject_deposit_request,
     set_deposit_exchange_rate,
+    get_wallet_ledger_reconciliation,
 )
 from bot.services.s7sh_client import S7SHClient, S7SHError
 from bot.handlers.menu import _fetch_catalog, is_catalog_service_visible
@@ -78,7 +79,7 @@ async def admin_handler(message: Message) -> None:
         "الأوامر الإدارية: /users و /ban و /unban و /catalog و /sync_catalog و /orders.\n"
         "إدارة التنفيذ: /order_process و /order_complete و /order_reject و /order_eta.\n"
         "الإشعارات: /notifications و /notification_send و /notification_retry و /notification_confirm.\n"
-        "الإيداعات: /deposits و /deposit_detail و /deposit_receipt و /deposit_approve و /deposit_reject و /deposit_rate.\n\n"
+        "الإيداعات: /deposits و /deposit_detail و /deposit_receipt و /deposit_approve و /deposit_reject و /deposit_rate.\n"\n        "المحافظ: /wallet_audit (مطابقة قراءة فقط مع دفتر الحركات).\n\n"
         "🔒 الشراء والخصم والاسترداد والدفع الآلي مقفلة. اعتماد الإيداع اليدوي متاح بعد تحقق الإدارة فقط."
     )
 
@@ -556,6 +557,51 @@ async def notification_confirm_handler(message: Message, command: CommandObject)
         await message.answer("هذه الحالة لا تقبل التأكيد اليدوي.")
     else:
         await message.answer("لم يتم العثور على الإشعار." if result == "not_found" else "تعذر التأكيد.")
+
+@router.message(Command("wallet_audit"))
+async def wallet_audit_handler(message: Message) -> None:
+    if not _is_admin(message):
+        await message.answer("⛔ هذا الأمر مخصص للإدارة فقط.")
+        return
+    if not get_settings().database_url:
+        await message.answer("قاعدة البيانات غير مهيأة بعد.")
+        return
+    try:
+        report = await get_wallet_ledger_reconciliation()
+    except Exception:
+        import logging
+        logging.getLogger(__name__).exception("Wallet ledger reconciliation failed")
+        await message.answer("تعذر إجراء مطابقة المحافظ ودفتر الحركات.")
+        return
+
+    lines = [
+        "🔎 مطابقة المحافظ مع دفتر الحركات (قراءة فقط)",
+        f"عدد المحافظ: {report['wallet_count']}",
+        f"عدد حالات الاختلاف: {report['mismatch_count']}",
+    ]
+    if not report["mismatches"]:
+        lines.append("✅ جميع أرصدة USD تطابق مجموع دفتر الحركات، ولا توجد عملات مخالفة.")
+    else:
+        labels = {
+            "wallet_currency_not_usd": "عملة المحفظة ليست USD",
+            "balance_differs_from_ledger": "الرصيد لا يطابق مجموع دفتر الحركات",
+            "negative_wallet_amount": "قيمة سالبة في المحفظة",
+            "ledger_currency_mismatch": "عملة قيد في الدفتر لا تطابق USD",
+        }
+        for item in report["mismatches"][:10]:
+            reasons = "، ".join(labels.get(reason, reason) for reason in item["reasons"])
+            lines.append(
+                f"المحفظة #{item['wallet_id']} · Telegram {item['telegram_id']}\n"
+                f"الرصيد: {format_usd_minor(item['balance_minor'])} · "
+                f"الدفتر: {format_usd_minor(item['ledger_total_minor'])}\n"
+                f"المحجوز: {format_usd_minor(item['held_minor'])}\n"
+                f"الملاحظات: {reasons}"
+            )
+        if report["mismatch_count"] > 10:
+            lines.append("تم عرض أول 10 حالات فقط؛ التقرير الكامل محدود بأول 50 حالة.")
+        lines.append("⚠️ لا تُجرِ أي تعديل يدوي. افحص القيود وسجل التدقيق قبل أي معالجة.")
+    await message.answer("\n\n".join(lines))
+
 
 @router.message(Command("deposits"))
 async def deposits_handler(message: Message) -> None:
