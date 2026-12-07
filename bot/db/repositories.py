@@ -1085,7 +1085,7 @@ async def approve_deposit_request(
 ) -> str:
     from datetime import datetime, timezone
     from sqlalchemy import select
-    from bot.db.models import AuditLog, DepositRequest, Wallet, WalletLedger
+    from bot.db.models import AuditLog, DepositRequest, NotificationOutbox, User, Wallet, WalletLedger
 
     factory = get_session_factory()
     async with factory() as session, session.begin():
@@ -1103,6 +1103,12 @@ async def approve_deposit_request(
         credit = deposit.quoted_credit_minor if approved_credit_minor is None else approved_credit_minor
         if credit <= 0 or credit > 9_223_372_036_854_775_807:
             return "invalid_credit"
+
+        recipient_id = await session.scalar(
+            select(User.telegram_id).where(User.id == deposit.user_id)
+        )
+        if recipient_id is None:
+            return "recipient_not_found"
 
         wallet = (
             await session.execute(
@@ -1138,6 +1144,22 @@ async def approve_deposit_request(
         deposit.status = "approved"
         deposit.reviewed_by_telegram_id = actor_telegram_id
         deposit.reviewed_at = datetime.now(timezone.utc)
+        from bot.services.notifications import build_deposit_notification
+
+        session.add(
+            NotificationOutbox(
+                order_id=None,
+                deposit_id=deposit.id,
+                event_key="deposit:" + str(deposit.id) + ":approved",
+                recipient_telegram_id=recipient_id,
+                message_text=build_deposit_notification(
+                    deposit_id=deposit.id,
+                    outcome="approved",
+                    credit_minor=credit,
+                ),
+                status="pending",
+            )
+        )
         session.add(
             AuditLog(
                 actor_telegram_id=actor_telegram_id,
@@ -1162,7 +1184,7 @@ async def reject_deposit_request(
 ) -> str:
     from datetime import datetime, timezone
     from sqlalchemy import select
-    from bot.db.models import AuditLog, DepositRequest
+    from bot.db.models import AuditLog, DepositRequest, NotificationOutbox, User
 
     clean_reason = reason.strip()
     if not clean_reason:
@@ -1183,8 +1205,30 @@ async def reject_deposit_request(
             return "not_found"
         if deposit.status not in {"awaiting_receipt", "awaiting_admin"}:
             return f"not_rejectable:{deposit.status}"
+        recipient_id = await session.scalar(
+            select(User.telegram_id).where(User.id == deposit.user_id)
+        )
+        if recipient_id is None:
+            return "recipient_not_found"
+
         deposit.status = "rejected"
         deposit.rejection_reason = clean_reason
+        from bot.services.notifications import build_deposit_notification
+
+        session.add(
+            NotificationOutbox(
+                order_id=None,
+                deposit_id=deposit.id,
+                event_key="deposit:" + str(deposit.id) + ":rejected",
+                recipient_telegram_id=recipient_id,
+                message_text=build_deposit_notification(
+                    deposit_id=deposit.id,
+                    outcome="rejected",
+                    rejection_reason=clean_reason,
+                ),
+                status="pending",
+            )
+        )
         deposit.reviewed_by_telegram_id = actor_telegram_id
         deposit.reviewed_at = datetime.now(timezone.utc)
         session.add(
