@@ -5,7 +5,7 @@ from alembic import context
 from sqlalchemy import engine_from_config, pool
 
 from bot.db.models import Base
-from bot.db.engine import normalize_database_url
+from bot.db.engine import normalize_sync_database_url
 
 config = context.config
 if config.config_file_name is not None:
@@ -14,7 +14,7 @@ if config.config_file_name is not None:
 url = os.getenv("DATABASE_URL", "")
 if not url:
     raise RuntimeError("DATABASE_URL is required to run migrations")
-config.set_main_option("sqlalchemy.url", normalize_database_url(url).replace("+asyncpg", ""))
+config.set_main_option("sqlalchemy.url", normalize_sync_database_url(url))
 target_metadata = Base.metadata
 
 
