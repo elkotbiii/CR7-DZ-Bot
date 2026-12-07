@@ -1,11 +1,16 @@
 from bot.config import Settings
-from bot.db.engine import normalize_database_url
+from bot.db.engine import normalize_database_url, normalize_sync_database_url
 from bot.db.models import Base, CatalogService, Order, User, Wallet, WalletLedger
 
 
 def test_railway_postgres_urls_are_normalized():
     assert normalize_database_url("postgres://user:pass@host/db") == "postgresql+asyncpg://user:pass@host/db"
     assert normalize_database_url("postgresql://user:pass@host/db") == "postgresql+asyncpg://user:pass@host/db"
+
+
+def test_alembic_uses_explicit_psycopg_sync_driver():
+    assert normalize_sync_database_url("postgres://user:pass@host/db") == "postgresql+psycopg://user:pass@host/db"
+    assert normalize_sync_database_url("postgresql://user:pass@host/db") == "postgresql+psycopg://user:pass@host/db"
 
 
 def test_non_postgres_database_url_is_rejected():
