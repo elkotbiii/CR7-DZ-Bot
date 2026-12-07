@@ -16,17 +16,22 @@ logger = logging.getLogger(__name__)
 async def start_handler(message: Message) -> None:
     settings = get_settings()
     user = message.from_user
-    if user is not None and settings.database_url:
-        try:
-            await register_telegram_user(
-                telegram_id=user.id,
-                username=user.username,
-                first_name=user.first_name,
-                language_code=user.language_code,
-                admin_ids=settings.admin_id_set,
-            )
-        except Exception:
-            logger.exception("Failed to persist Telegram user during /start")
+    if user is None:
+        await message.answer("تعذر تحديد حساب Telegram الخاص بك. حاول مجددًا.")
+        return
+
+    try:
+        await register_telegram_user(
+            telegram_id=user.id,
+            username=user.username,
+            first_name=user.first_name,
+            language_code=user.language_code,
+            admin_ids=settings.admin_id_set,
+        )
+    except Exception:
+        logger.exception("Failed to persist Telegram user during /start")
+        await message.answer("تعذر تسجيل حسابك في قاعدة البيانات مؤقتًا. حاول بعد قليل.")
+        return
 
     await message.answer(
         "مرحبًا بك في CR7-DZ 🇩🇿\n"
