@@ -717,6 +717,76 @@ async def set_deposit_exchange_rate(
     return str(normalized)
 
 
+async def get_wallet_ledger_reconciliation() -> dict[str, Any]:
+    """Read-only comparison of wallet balances against their complete ledger totals."""
+    from sqlalchemy import func, select
+    from bot.db.models import WalletLedger
+
+    ledger_summary = (
+        select(
+            WalletLedger.wallet_id.label("wallet_id"),
+            func.coalesce(func.sum(WalletLedger.amount_minor), 0).label("ledger_total"),
+            func.count(WalletLedger.id).filter(
+                WalletLedger.currency != "USD"
+            ).label("currency_mismatch_count"),
+        )
+        .group_by(WalletLedger.wallet_id)
+        .subquery()
+    )
+
+    factory = get_session_factory()
+    async with factory() as session:
+        rows = (
+            await session.execute(
+                select(
+                    Wallet.id,
+                    User.telegram_id,
+                    Wallet.currency,
+                    Wallet.balance_minor,
+                    Wallet.held_minor,
+                    func.coalesce(ledger_summary.c.ledger_total, 0).label("ledger_total"),
+                    func.coalesce(
+                        ledger_summary.c.currency_mismatch_count, 0
+                    ).label("currency_mismatch_count"),
+                )
+                .join(User, User.id == Wallet.user_id)
+                .outerjoin(ledger_summary, ledger_summary.c.wallet_id == Wallet.id)
+                .order_by(Wallet.id.asc())
+            )
+        ).all()
+
+    mismatches = []
+    for row in rows:
+        reasons = []
+        if row.currency != "USD":
+            reasons.append("wallet_currency_not_usd")
+        if row.balance_minor != row.ledger_total:
+            reasons.append("balance_differs_from_ledger")
+        if row.balance_minor < 0 or row.held_minor < 0:
+            reasons.append("negative_wallet_amount")
+        if row.currency_mismatch_count:
+            reasons.append("ledger_currency_mismatch")
+        if reasons:
+            mismatches.append(
+                {
+                    "wallet_id": row.id,
+                    "telegram_id": row.telegram_id,
+                    "currency": row.currency,
+                    "balance_minor": row.balance_minor,
+                    "held_minor": row.held_minor,
+                    "ledger_total_minor": row.ledger_total,
+                    "currency_mismatch_count": row.currency_mismatch_count,
+                    "reasons": reasons,
+                }
+            )
+
+    return {
+        "wallet_count": len(rows),
+        "mismatch_count": len(mismatches),
+        "mismatches": mismatches[:50],
+    }
+
+
 async def create_deposit_request(
     *,
     telegram_id: int,
