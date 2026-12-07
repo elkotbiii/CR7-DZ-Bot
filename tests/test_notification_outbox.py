@@ -94,3 +94,57 @@ def test_deposit_notification_migration_refuses_lossy_downgrade():
     assert '"deposit_id"' in migration[destructive:destructive + 120]
     assert "WHERE deposit_id IS NOT NULL" in migration
     assert guard < destructive
+
+
+def test_deposit_customer_notification_templates_are_status_specific():
+    from bot.services.notifications import build_deposit_notification
+
+    approved = build_deposit_notification(
+        deposit_id=51, outcome="approved", credit_minor=1234
+    )
+    assert "تم اعتماد" in approved
+    assert "#51" in approved
+    assert "12.34 USD" in approved
+    assert "\\n" in approved
+
+    rejected = build_deposit_notification(
+        deposit_id=52, outcome="rejected", rejection_reason="إيصال غير واضح"
+    )
+    assert "#52" in rejected
+    assert "مرفوض" in rejected
+    assert "إيصال غير واضح" in rejected
+
+    for kwargs in (
+        {"deposit_id": 1, "outcome": "approved"},
+        {"deposit_id": 1, "outcome": "rejected"},
+        {"deposit_id": 1, "outcome": "paid"},
+    ):
+        try:
+            build_deposit_notification(**kwargs)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("invalid deposit notification input must be rejected")
+
+
+def test_deposit_review_queues_one_customer_notification_inside_transaction():
+    import inspect
+
+    from bot.db import repositories
+
+    approval = inspect.getsource(repositories.approve_deposit_request)
+    rejection = inspect.getsource(repositories.reject_deposit_request)
+
+    for source, outcome in ((approval, "approved"), (rejection, "rejected")):
+        assert "NotificationOutbox(" in source
+        assert "recipient_telegram_id=recipient_id" in source
+        assert "status=\"pending\"" in source
+        assert "select(User.telegram_id)" in source
+        assert "build_deposit_notification(" in source
+        assert 'event_key="deposit:" + str(deposit.id) + ":' + outcome + '"' in source
+        assert "async with factory() as session, session.begin()" in source
+
+    assert "credit_minor=credit" in approval
+    assert "rejection_reason=clean_reason" in rejection
+    assert "wallet.balance_minor += credit" in approval
+    assert "deposit.status = \"rejected\"" in rejection
