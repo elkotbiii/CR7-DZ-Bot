@@ -54,4 +54,4 @@ def build_deposit_notification(
         ]
     else:
         raise ValueError("Unsupported deposit notification outcome")
-    return "\\n".join(lines)
+    return "\n".join(lines)
