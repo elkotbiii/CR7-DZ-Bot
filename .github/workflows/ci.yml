@@ -5,12 +5,31 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   tests:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: cr7_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d cr7_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
     env:
       PYTHONPATH: .
+      CR7_TEST_POSTGRES_URL: postgresql+asyncpg://postgres:postgres@localhost:5432/cr7_test
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -19,9 +38,34 @@ jobs:
           cache: pip
       - name: Install dependencies
         run: pip install -r requirements.txt
-      - name: Run tests
+      - name: Validate disposable migration target
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/cr7_test
+        run: |
+          python - <<'PY'
+          import os
+          from sqlalchemy.engine import make_url
+
+          url = make_url(os.environ["DATABASE_URL"])
+          if url.get_backend_name() != "postgresql":
+              raise SystemExit("Refusing migrations: target is not PostgreSQL")
+          if not url.database or "test" not in url.database.lower():
+              raise SystemExit("Refusing migrations: database name must contain 'test'")
+          print(f"Migration target accepted: {url.database}")
+          PY
+      - name: Apply all migrations to a clean PostgreSQL database
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/cr7_test
+        run: alembic upgrade head
+      - name: Verify migration head
+        env:
+          DATABASE_URL: postgresql://postgres:postgres@localhost:5432/cr7_test
+        run: |
+          alembic current
+          alembic heads
+      - name: Run unit and PostgreSQL integration tests
         run: pytest -q
       - name: Compile Python modules
-        run: python -m compileall -q bot tests
+        run: python -m compileall -q bot tests migrations
       - name: Static analysis
-        run: ruff check --select F --ignore FLY002 bot tests
+        run: ruff check --select F --ignore FLY002 bot tests migrations
